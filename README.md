@@ -35,6 +35,51 @@ removed · 1
 312 unchanged · 2 changed · 0 added · 1 removed
 ```
 
+## At a glance
+
+**What it is.** A command-line tool, written in Rust with no dependencies, that
+compares two CSV files by key instead of by line. It reports schema changes, added
+rows, removed rows and which fields moved, so a re-sorted export is not a
+thousand changes.
+
+**Run it.** You need Rust 1.74 or newer.
+
+```bash
+cargo install drift-tabular                   # installs the `drift` command
+drift before.csv after.csv --key id
+```
+
+From a checkout, `cargo build --release` builds `target/release/drift` and
+`cargo test --all` runs the tests.
+
+**What is tested.**
+
+- Unit tests for the diff logic, the CSV reader and the JSON writer, and tests
+  that run the built binary and check its output and exit codes.
+- A property test (`tests/oracle.rs`) generates 300 random pairs of tables from a
+  fixed seed and compares drift's counts with a second, deliberately naive diff
+  written in the test file. The two share no code, so agreement means two
+  implementations reached the same answer.
+- CI runs `cargo fmt --check`, `clippy` with warnings as errors and the tests on
+  Linux, Windows and macOS, and also builds and tests on Rust 1.74, the minimum
+  version.
+
+**The hard part.** Deciding what counts as the same row. Rows are matched on a key,
+and a composite key keeps its parts separate, because joining them with a
+separator pairs unrelated rows when the data contains that separator. A column
+that exists on one side only is reported once as a schema change, not again on
+every row. The CSV reader is hand-written, which is how the dependency count
+stays at zero.
+
+**Limits.**
+
+- Both files are read fully into memory and must be valid UTF-8. It is not a
+  streaming diff for very large files.
+- A repeated key is compared against its last occurrence, so the result depends
+  on row order. drift warns about every repeated key, but it does not resolve them.
+- The CSV reader does not handle comments or detect encodings.
+- It compares rows and fields. It does not diff nested data or other file formats.
+
 ## Keyed, not positional
 
 `diff` on two exports reports every row after the first insertion as changed.
