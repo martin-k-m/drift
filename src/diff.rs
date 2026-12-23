@@ -7,7 +7,7 @@
 //! as changed.
 
 use crate::csv::Table;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug)]
 pub struct Report {
@@ -61,13 +61,17 @@ pub fn show_key(k: &[String]) -> String {
 /// Duplicates are reported rather than silently resolved: with a repeated key
 /// there is no single "before" row to compare against, and picking one quietly
 /// would make the diff depend on file order.
-fn index<'a>(t: &'a Table, keys: &[usize]) -> (HashMap<Key, &'a Vec<String>>, Vec<Key>) {
+///
+/// The repeated keys are a set, not a list. Looking a key up in a list takes
+/// longer the more keys it holds, so a file where most keys repeat took time
+/// growing with the square of its size.
+fn index<'a>(t: &'a Table, keys: &[usize]) -> (HashMap<Key, &'a Vec<String>>, HashSet<Key>) {
     let mut map = HashMap::new();
-    let mut dupes = Vec::new();
+    let mut dupes = HashSet::new();
     for row in &t.rows {
         let k: Key = keys.iter().map(|&i| t.field(row, i).to_string()).collect();
-        if map.insert(k.clone(), row).is_some() && !dupes.contains(&k) {
-            dupes.push(k);
+        if map.insert(k.clone(), row).is_some() {
+            dupes.insert(k);
         }
     }
     (map, dupes)
@@ -156,11 +160,7 @@ pub fn compare(
 
     let (bmap, mut dupes) = index(before, &bk);
     let (amap, adupes) = index(after, &ak);
-    for d in adupes {
-        if !dupes.contains(&d) {
-            dupes.push(d);
-        }
-    }
+    dupes.extend(adupes);
 
     // Compare only the columns both files have; a column that exists on one
     // side is a schema change, already reported, and would otherwise show up
@@ -213,12 +213,13 @@ pub fn compare(
         }
     }
 
-    // HashMap iteration order is deliberately unspecified, so sort everything:
-    // a diff that prints its findings in a different order each run cannot be
-    // compared between runs or committed to a fixture.
+    // HashMap and HashSet iteration order is deliberately unspecified, so sort
+    // everything: a diff that prints its findings in a different order each run
+    // cannot be compared between runs or committed to a fixture.
     added_rows.sort();
     removed_rows.sort();
-    dupes.sort();
+    let mut duplicate_keys: Vec<Key> = dupes.into_iter().collect();
+    duplicate_keys.sort();
     changed.sort_by(|a, b| a.key.cmp(&b.key));
 
     Ok(Report {
@@ -228,7 +229,7 @@ pub fn compare(
         added_rows,
         removed_rows,
         changed,
-        duplicate_keys: dupes,
+        duplicate_keys,
         unchanged,
     })
 }

@@ -41,3 +41,28 @@ jobs:
       # stable job, since their lints and formatting change between releases
       # and pinning them here would fail on style, not on compatibility.
       - run: cargo test --all
+
+  # A change to the diff code that is meant to alter only speed must not alter a
+  # byte of output. This builds the base commit of the pull request and the new
+  # one, and compares them on random files with many repeated keys. A change
+  # that is meant to alter output will fail here; say so in the pull request.
+  same-output:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    env:
+      BASE: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Compare with the base commit when src changed
+        run: |
+          if git diff --quiet "$BASE" HEAD -- src; then
+            echo "src is unchanged, nothing to compare"
+            exit 0
+          fi
+          git worktree add ../base "$BASE"
+          cargo build --release --manifest-path ../base/Cargo.toml
+          cargo build --release
+          python3 scripts/compare_builds.py --old ../base/target/release/drift --new target/release/drift

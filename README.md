@@ -116,15 +116,39 @@ The hard part is deciding what counts as the same row. The key rules above are t
 | What | Result |
 |---|---|
 | Unit tests: diff logic, CSV reader, JSON writer | 69 pass |
-| Tests that run the built binary and check output and exit codes | 24 pass |
+| Tests that run the built binary and check output and exit codes | 25 pass |
 | Comparison with a second diff, on 300 random pairs of tables from a fixed seed | Counts match on every pair |
 | Platforms | CI runs the tests on Linux, Windows and macOS, and again on Rust 1.74, the minimum version |
 
-The second diff (`tests/oracle.rs`) is deliberately simple and shares no code with drift, so agreement means two implementations reached the same answer. The counts above were run on Linux at commit `8c6314f`. CI also runs `cargo fmt --check` and `clippy` with warnings as errors.
+The second diff (`tests/oracle.rs`) is deliberately simple and shares no code with drift, so agreement means two implementations reached the same answer. The counts above were run on Linux with `cargo test --all`. CI also runs `cargo fmt --check` and `clippy` with warnings as errors.
 
 ```bash
 cargo test --all
 ```
+
+## Speed when keys repeat
+
+A file where many keys repeat used to take time growing with the square of its size. drift kept the repeated keys in a list and searched the whole list for every repeat. It now keeps them in a set.
+
+![Line chart: before the fix the time climbs to 58 seconds at 200,000 rows, after the fix it stays under 0.3 seconds](docs/img/scaling.svg)
+
+Both files hold every key twice. Release builds on one laptop. "Before" is commit `73a8588`.
+
+| Rows in each file | 25,000 | 50,000 | 100,000 | 200,000 |
+|---|---|---|---|---|
+| Before | 0.38 s | 1.61 s | 8.90 s | 58.08 s |
+| After | 0.02 s | 0.05 s | 0.12 s | 0.28 s |
+
+The output did not change. 20,000 random pairs of files, each in five output modes, gave the same bytes and exit codes from both builds. 18,331 of the pairs had repeated keys.
+
+```bash
+git worktree add ../before 73a8588 && cargo build --release --manifest-path ../before/Cargo.toml
+cargo build --release
+python3 scripts/compare_builds.py --old ../before/target/release/drift --new target/release/drift --pairs 20000
+python3 scripts/scaling.py --old ../before/target/release/drift --new target/release/drift
+```
+
+[EXPLAIN.md](EXPLAIN.md) goes through the change in plain words. Claude Code helped build it.
 
 ## Limits
 
