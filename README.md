@@ -1,17 +1,17 @@
 # drift
 
-**drift is a command line tool that compares two CSV files by key instead of by line, and tells you which columns, rows and fields changed.**
+**drift is a command line tool that compares two CSV files by key instead of by line, and tells you which columns, rows and fields changed.** A re-sorted export looks almost entirely changed to `diff`; drift matches rows on a key column, so a row that only moved is unchanged.
 
 [![CI](https://github.com/martin-k-m/drift/actions/workflows/ci.yml/badge.svg)](https://github.com/martin-k-m/drift/actions/workflows/ci.yml)
 [![crates.io](https://img.shields.io/crates/v/drift-tabular.svg)](https://crates.io/crates/drift-tabular)
 
-![Terminal session: two CSV files with rows in a different order, and drift reporting one new column, two changed rows, one removed and one added](docs/img/diff.png)
+**Measured:** with every key present twice and 200,000 rows per file, a fix cut the run from 58.08 s to 0.28 s with the same output (release builds on one laptop). The fix is on `main`, not in 0.2.0 on crates.io. [Details](#speed-when-keys-repeat).
+
+<img src="docs/img/diff.png" width="560" alt="Terminal session: two CSV files with rows in a different order, and drift reporting one new column, two changed rows, one removed and one added">
 
 *Real output. The second file is re-sorted and has a new timestamp on every row. drift reports only what moved.*
 
-`diff` on two data exports reports a re-sorted file as almost entirely changed. That is true of the text and useless about the data. drift matches rows on a key column, so a row that only moved is unchanged. It is written in Rust with no dependencies.
-
-## Quick start
+## Run it
 
 You need Rust 1.74 or newer.
 
@@ -22,7 +22,9 @@ drift before.csv after.csv --key id
 
 The crate is named `drift-tabular` because `drift` was taken. The command is still `drift`.
 
-From a checkout, `cargo build --release` builds `target/release/drift`.
+From a checkout of this repository, `cargo build --release` builds `target/release/drift`, with the speed fix.
+
+Claude Code helped build this project. drift is written in Rust with no dependencies.
 
 ## Options
 
