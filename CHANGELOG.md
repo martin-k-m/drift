@@ -15,6 +15,9 @@ downloadable artefact. 0.2.0 is the first release.
   lines are now skipped wherever they fall, as trailing ones already were. A
   line holding only `""` is still a row with one empty value.
 - "1 rows match" now reads "1 row matches".
+- Files where many keys repeat took time growing with the square of the number
+  of repeated keys, so 200,000 rows could run for minutes. The repeated keys are
+  now kept in a set. The output is the same, byte for byte.
 
 ## 0.2.0 - 2026-08-16
 

@@ -7,8 +7,9 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 const BIN: &str = env!("CARGO_BIN_EXE_drift");
 
@@ -311,4 +312,41 @@ fn a_bom_in_the_export_does_not_hide_the_key_column() {
     let (code, out, err) = run(&[&a, &b, "--key", "id"]);
     assert_eq!(code, 1, "out={out} err={err}");
     assert!(out.contains("a → z"), "{out}");
+}
+
+/// Many repeated keys must not make the comparison slow. Collecting them in a
+/// list did: each repeat searched the whole list, so time grew with the square
+/// of the number of repeated keys and these files took minutes. They take
+/// seconds at most in a debug build, so the limit is far from both and a slow
+/// CI machine will not trip it.
+#[test]
+fn many_repeated_keys_do_not_take_quadratic_time() {
+    let s = Scratch::new();
+    let mut csv = String::from("id\n");
+    for i in 0..200_000 {
+        csv.push_str(&format!("{}\n", i / 2));
+    }
+    let a = s.write("a.csv", &csv);
+
+    let mut child = Command::new(BIN)
+        .args([&a, &a, "--key", "id", "--summary"])
+        .env("NO_COLOR", "1")
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("failed to run drift");
+    let limit = Duration::from_secs(60);
+    let started = Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if started.elapsed() > limit {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("still comparing after {limit:?}: repeated keys are slow again");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let out = String::from_utf8_lossy(&out.stdout);
+    assert!(out.contains("100000 duplicate key(s)"), "{out}");
 }
