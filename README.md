@@ -32,6 +32,8 @@ From a checkout, `cargo build --release` builds `target/release/drift`.
 | `-i`, `--ignore <cols>` | Leave these columns out of the comparison |
 | `-e`, `--epsilon <n>` | Treat numbers within `n` of each other as unchanged |
 | `-d`, `--delimiter <c>` | Field separator: one character, or the word `tab`. Default is a comma |
+| `--max-memory <size>` | Compare on disk, using about this much memory: `500M`, `2G`. For files that do not fit |
+| `--temp-dir <dir>` | Where `--max-memory` puts its temporary files. Default is the system temporary directory |
 | `--summary` | Print only the counts |
 | `--json` | Write the report as JSON |
 | `--quiet` | Print nothing. Use the exit code |
@@ -111,12 +113,65 @@ flowchart LR
 
 The hard part is deciding what counts as the same row. The key rules above are the answer to that.
 
+## Files larger than memory
+
+By default drift holds both files in memory, which takes about twelve times their size. With `--max-memory` it sorts them on disk and prints the same bytes. This is on `main` and not yet in the release on crates.io.
+
+```bash
+drift before.csv after.csv --key id --max-memory 256M
+drift before.csv after.csv --key id --max-memory 256M --temp-dir /mnt/scratch
+```
+
+![Bar chart of peak memory and time for a pair of 1,000,000 row files, comparing the in-memory mode with two memory limits](docs/img/memory.svg)
+
+Two files of 1,000,000 rows, 92 MB of CSV together, full JSON report. All three runs printed the same bytes. One run each, on a shared machine with other work running, so compare the times loosely.
+
+| Mode | Peak memory | Time | Temporary disk |
+|---|---|---|---|
+| In memory | 1,093 MB | 16.7 s | none |
+| `--max-memory 64M` | 47 MB | 4.2 s | 151 MB |
+| `--max-memory 256M` | 86 MB | 3.9 s | 151 MB |
+
+```bash
+python3 scripts/memory.py --drift target/release/drift --work DIR --rows 1000000
+```
+
+Each file is read a row at a time. Rows are sorted by key in batches that fit the limit, written out, and merged. Then both files are read in key order side by side. [EXPLAIN.md](EXPLAIN.md) goes through it in plain words.
+
+What it needs and where it stops:
+
+- **Disk space.** Temporary files took about 1.7 times the size of the two inputs in the run above. A merge in more than one pass can need more for a moment.
+- **A real disk.** On some Linux systems `/tmp` is held in memory. Point `--temp-dir` somewhere else there.
+- **Rows that fit.** A row larger than a sixteenth of the limit (never less than 64 KB) is refused. A quote that never closes usually shows up this way.
+- **A limit that is approximate.** It sizes drift's buffers. It is not enforced by the system. Below a few megabytes the program itself is the floor.
+- A full disk ends with a message and exit code `2`. Temporary files have no name once open, so none are left behind, even if drift is killed. Windows deletes them when they close.
+
+How it was checked:
+
+| What | Result |
+|---|---|
+| Random pairs of files, the in-memory build from before this change against `--max-memory` at limits from 1 byte to 64 MB | 20,000 pairs, 300,000 comparisons, none different |
+| Full disk: a cap on file size, and a real 8 MB filesystem | 48 and 36 runs, each either the right report or exit `2` with the reason and no output |
+| Address space capped at 160 MB, 400,000 rows | In memory fails to allocate. `--max-memory 64M` gives the same report |
+| Bugs planted on purpose in a copy of the sort and merge | 10 of 10 caught |
+
+```bash
+cargo build --release
+python3 scripts/compare_modes.py --drift target/release/drift --pairs 20000
+python3 scripts/disk_full.py --drift target/release/drift
+python3 scripts/memory.py --drift target/release/drift --check
+python3 scripts/plant_bugs.py
+```
+
+Claude Code helped build it.
+
 ## How it was tested
 
 | What | Result |
 |---|---|
-| Unit tests: diff logic, CSV reader, JSON writer | 69 pass |
+| Unit tests: diff logic, CSV reader, JSON writer, stored keys | 71 pass |
 | Tests that run the built binary and check output and exit codes | 25 pass |
+| Tests of `--max-memory` against the in-memory mode, full disk, killed process | 7 pass |
 | Comparison with a second diff, on 300 random pairs of tables from a fixed seed | Counts match on every pair |
 | Platforms | CI runs the tests on Linux, Windows and macOS, and again on Rust 1.74, the minimum version |
 
@@ -152,7 +207,7 @@ python3 scripts/scaling.py --old ../before/target/release/drift --new target/rel
 
 ## Limits
 
-- Both files are read fully into memory and must be valid UTF-8. It is not a streaming diff for very large files.
+- Files must be valid UTF-8. Without `--max-memory` both are read fully into memory.
 - A repeated key is compared against its last occurrence, so the result depends on row order. drift warns about every repeated key, but it does not resolve them.
 - A repeated key alone does not change the exit code. With `--quiet` there is no warning, so a dropped duplicate row can exit `0`.
 - Colour codes are written even when the output is piped or redirected. Use `--no-color` or `NO_COLOR`.

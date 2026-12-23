@@ -9,6 +9,8 @@
 //! are the features that turn a parser into a library, and this is not trying to
 //! be one.
 
+use std::iter::Peekable;
+
 /// One parsed file: a header and the rows under it.
 #[derive(Debug)]
 pub struct Table {
@@ -16,6 +18,9 @@ pub struct Table {
     pub rows: Vec<Vec<String>>,
 }
 
+// The in-memory diff resolves columns from the header once, so the binary no
+// longer calls these two. They stay as the way to read a `Table` by name.
+#[allow(dead_code)]
 impl Table {
     /// Index of a named column.
     pub fn column(&self, name: &str) -> Option<usize> {
@@ -28,8 +33,13 @@ impl Table {
     /// run over; a missing field reads as empty, which is what a diff should
     /// then report as a change.
     pub fn field<'a>(&self, row: &'a [String], idx: usize) -> &'a str {
-        row.get(idx).map(String::as_str).unwrap_or("")
+        field(row, idx)
     }
+}
+
+/// The same rule for a row that is not inside a [`Table`].
+pub fn field<S: AsRef<str>>(row: &[S], idx: usize) -> &str {
+    row.get(idx).map(AsRef::as_ref).unwrap_or("")
 }
 
 /// Parse a whole CSV document with a comma delimiter. The tests reach for the
@@ -45,99 +55,140 @@ pub fn parse(input: &str) -> Result<Table, String> {
 /// exactly as a comma is in stock CSV, so a tab or a semicolon can appear in a
 /// quoted value without ending the field.
 pub fn parse_with(input: &str, delim: char) -> Result<Table, String> {
-    // A leading UTF-8 BOM is common in exports (Excel writes one) and would
-    // otherwise glue itself to the first column name, so `--key id` fails with
-    // "no column id" over a file that plainly has one. Drop a single leading
-    // BOM. This is not encoding detection: the bytes are still read as UTF-8.
-    let input = input.strip_prefix('\u{feff}').unwrap_or(input);
-
-    let mut records = Vec::new();
-    let mut field = String::new();
-    let mut record: Vec<String> = Vec::new();
-    let mut in_quotes = false;
-    // Whether the current record opened a quoted field. A line holding only
-    // `""` is a record with one empty value; a line holding nothing is not a
-    // record, and the two look the same once the quotes are gone.
-    let mut quoted = false;
-    let mut chars = input.chars().peekable();
-    let mut line = 1usize;
-
-    while let Some(c) = chars.next() {
-        if in_quotes {
-            match c {
-                '"' => {
-                    // A doubled quote inside a quoted field is one literal
-                    // quote; a single one closes the field.
-                    if chars.peek() == Some(&'"') {
-                        chars.next();
-                        field.push('"');
-                    } else {
-                        in_quotes = false;
-                    }
-                }
-                '\n' => {
-                    line += 1;
-                    field.push('\n');
-                }
-                _ => field.push(c),
-            }
-            continue;
-        }
-
-        match c {
-            '"' if field.is_empty() => {
-                in_quotes = true;
-                quoted = true;
-            }
-            c if c == delim => record.push(std::mem::take(&mut field)),
-            '\r' => {
-                // Swallow the \n of a \r\n pair so it is one line break.
-                if chars.peek() == Some(&'\n') {
-                    chars.next();
-                }
-                line += 1;
-                end_record(&mut records, &mut record, &mut field, &mut quoted);
-            }
-            '\n' => {
-                line += 1;
-                end_record(&mut records, &mut record, &mut field, &mut quoted);
-            }
-            _ => field.push(c),
-        }
-    }
-
-    if in_quotes {
-        return Err(format!("unterminated quote starting before line {line}"));
-    }
-
-    // A file not ending in a newline still has a final record.
-    end_record(&mut records, &mut record, &mut field, &mut quoted);
-
-    let mut it = records.into_iter();
-    let header = it.next().ok_or_else(|| "file is empty".to_string())?;
+    let mut records = Records::new(input.chars(), delim, usize::MAX);
+    let header = records
+        .next()
+        .ok_or_else(|| "file is empty".to_string())??;
     Ok(Table {
         header,
-        rows: it.collect(),
+        rows: records.collect::<Result<_, _>>()?,
     })
 }
 
-/// Close the record a line break ends, unless the line was empty.
+/// What one field costs in memory on top of its text, roughly.
+const FIELD_COST: usize = 32;
+
+/// The records of a document, read one at a time from a stream of characters.
+///
+/// Both modes of drift use this, so they cannot disagree about what a row is.
+/// It holds one record at a time and never looks more than one character ahead.
+pub struct Records<I: Iterator<Item = char>> {
+    chars: Peekable<I>,
+    delim: char,
+    line: usize,
+    /// The most one record may hold before it is refused.
+    limit: usize,
+}
+
+impl<I: Iterator<Item = char>> Records<I> {
+    pub fn new(chars: I, delim: char, limit: usize) -> Self {
+        let mut chars = chars.peekable();
+        // A leading UTF-8 BOM is common in exports (Excel writes one) and would
+        // otherwise glue itself to the first column name, so `--key id` fails
+        // with "no column id" over a file that plainly has one. Drop a single
+        // leading BOM. This is not encoding detection: the bytes are still read
+        // as UTF-8.
+        if chars.peek() == Some(&'\u{feff}') {
+            chars.next();
+        }
+        Records {
+            chars,
+            delim,
+            line: 1,
+            limit,
+        }
+    }
+}
+
+impl<I: Iterator<Item = char>> Iterator for Records<I> {
+    type Item = Result<Vec<String>, String>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let mut field = String::new();
+        let mut record: Vec<String> = Vec::new();
+        let mut held = 0usize;
+        let mut in_quotes = false;
+        // Whether the current record opened a quoted field. A line holding only
+        // `""` is a record with one empty value; a line holding nothing is not a
+        // record, and the two look the same once the quotes are gone.
+        let mut quoted = false;
+
+        while let Some(c) = self.chars.next() {
+            if held + field.len() > self.limit {
+                return Some(Err(format!(
+                    "the row at line {} is larger than the memory limit allows \
+                     (an unclosed quote does this); raise --max-memory",
+                    self.line
+                )));
+            }
+            if in_quotes {
+                match c {
+                    '"' => {
+                        // A doubled quote inside a quoted field is one literal
+                        // quote; a single one closes the field.
+                        if self.chars.peek() == Some(&'"') {
+                            self.chars.next();
+                            field.push('"');
+                        } else {
+                            in_quotes = false;
+                        }
+                    }
+                    '\n' => {
+                        self.line += 1;
+                        field.push('\n');
+                    }
+                    _ => field.push(c),
+                }
+                continue;
+            }
+
+            match c {
+                '"' if field.is_empty() => {
+                    in_quotes = true;
+                    quoted = true;
+                }
+                c if c == self.delim => {
+                    held += field.len() + FIELD_COST;
+                    record.push(std::mem::take(&mut field));
+                }
+                '\r' | '\n' => {
+                    // Swallow the \n of a \r\n pair so it is one line break.
+                    if c == '\r' && self.chars.peek() == Some(&'\n') {
+                        self.chars.next();
+                    }
+                    self.line += 1;
+                    if ends_a_record(&record, &field, quoted) {
+                        record.push(field);
+                        return Some(Ok(record));
+                    }
+                }
+                _ => field.push(c),
+            }
+        }
+
+        if in_quotes {
+            return Some(Err(format!(
+                "unterminated quote starting before line {}",
+                self.line
+            )));
+        }
+
+        // A file not ending in a newline still has a final record.
+        if ends_a_record(&record, &field, quoted) {
+            record.push(field);
+            return Some(Ok(record));
+        }
+        None
+    }
+}
+
+/// Whether a line break closes a record. A blank line does not.
 ///
 /// A blank line is noise wherever it falls, not a row with an empty key: left
 /// in, one in the middle of a file showed up in the diff as an added or removed
 /// row keyed by nothing.
-fn end_record(
-    records: &mut Vec<Vec<String>>,
-    record: &mut Vec<String>,
-    field: &mut String,
-    quoted: &mut bool,
-) {
-    if record.is_empty() && field.is_empty() && !*quoted {
-        return;
-    }
-    record.push(std::mem::take(field));
-    records.push(std::mem::take(record));
-    *quoted = false;
+fn ends_a_record(record: &[String], field: &str, quoted: bool) -> bool {
+    !record.is_empty() || !field.is_empty() || quoted
 }
 
 #[cfg(test)]

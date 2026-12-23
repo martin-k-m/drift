@@ -9,6 +9,15 @@ downloadable artefact. 0.2.0 is the first release.
 
 ## Unreleased
 
+### Added
+- `--max-memory <size>` compares files that do not fit in memory by sorting them
+  on disk, and prints the same bytes as the in-memory mode. `--temp-dir` says
+  where the temporary files go.
+
+### Changed
+- A report that cannot be written, because the disk is full or a pipe closed,
+  now ends with a message and exit code 2. It used to panic.
+
 ### Fixed
 - A blank line in the middle of a file was read as a row with an empty key, so
   it showed up in the diff as an added or removed row keyed by nothing. Blank

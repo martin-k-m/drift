@@ -6,19 +6,44 @@
 //! row that moved is unchanged, and only a row whose fields differ is reported
 //! as changed.
 
-use crate::csv::Table;
+use crate::csv::{field, Table};
 use std::collections::{HashMap, HashSet};
+use std::io;
 
+/// What differs. The lists are `Vec`s when the files were compared in memory,
+/// and files on disk when they were compared under a memory limit.
 #[derive(Debug)]
-pub struct Report {
+pub struct Report<K = Vec<Key>, C = Vec<Change>> {
     pub added_columns: Vec<String>,
     pub removed_columns: Vec<String>,
     pub reordered: bool,
-    pub added_rows: Vec<Key>,
-    pub removed_rows: Vec<Key>,
-    pub changed: Vec<Change>,
-    pub duplicate_keys: Vec<Key>,
+    pub added_rows: K,
+    pub removed_rows: K,
+    pub changed: C,
+    pub duplicate_keys: K,
     pub unchanged: usize,
+}
+
+/// A list of findings, in the order they are reported.
+pub trait List<T> {
+    fn len(&self) -> usize;
+
+    /// Hand the first `limit` items to `f`, in order.
+    fn each(&self, limit: usize, f: &mut dyn FnMut(&T) -> io::Result<()>) -> io::Result<()>;
+
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+impl<T> List<T> for Vec<T> {
+    fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    fn each(&self, limit: usize, f: &mut dyn FnMut(&T) -> io::Result<()>) -> io::Result<()> {
+        self.iter().take(limit).try_for_each(f)
+    }
 }
 
 #[derive(Debug)]
@@ -28,7 +53,7 @@ pub struct Change {
     pub fields: Vec<(String, String, String)>,
 }
 
-impl Report {
+impl<K: List<Key>, C: List<Change>> Report<K, C> {
     /// Whether anything at all differs. Drives the exit code, so a script can
     /// branch on "did this dataset move" without parsing the output.
     pub fn any(&self) -> bool {
@@ -48,7 +73,7 @@ impl Report {
 /// silently pair two unrelated rows, and any separator can appear in data, so
 /// there is no character that makes the problem go away. The vector is only
 /// flattened for display, where a collision costs nothing.
-type Key = Vec<String>;
+pub type Key = Vec<String>;
 
 /// Render a key for output. Single keys print bare, so the common case reads
 /// exactly as it did before composite keys existed.
@@ -69,12 +94,17 @@ fn index<'a>(t: &'a Table, keys: &[usize]) -> (HashMap<Key, &'a Vec<String>>, Ha
     let mut map = HashMap::new();
     let mut dupes = HashSet::new();
     for row in &t.rows {
-        let k: Key = keys.iter().map(|&i| t.field(row, i).to_string()).collect();
+        let k = key_of(row, keys);
         if map.insert(k.clone(), row).is_some() {
             dupes.insert(k);
         }
     }
     (map, dupes)
+}
+
+/// The key of one row.
+pub fn key_of(row: &[String], keys: &[usize]) -> Key {
+    keys.iter().map(|&i| field(row, i).to_string()).collect()
 }
 
 /// How two field values are judged equal.
@@ -113,19 +143,88 @@ impl Tolerance {
     }
 }
 
-/// Resolve key column names to indices in one table, naming the file in the
+/// Resolve key column names to indices in one header, naming the file in the
 /// error so a typo says which side it could not be found on.
-fn key_indices(t: &Table, keys: &[String], which: &str) -> Result<Vec<usize>, String> {
+pub fn key_indices(header: &[String], keys: &[String], which: &str) -> Result<Vec<usize>, String> {
     keys.iter()
         .map(|k| {
-            t.column(k).ok_or_else(|| {
+            header.iter().position(|h| h == k).ok_or_else(|| {
                 format!(
                     "no column {k:?} in the {which} file; it has {}",
-                    list(&t.header)
+                    list(header)
                 )
             })
         })
         .collect()
+}
+
+/// What the two headers say, worked out before any row is compared.
+pub struct Schema {
+    pub added_columns: Vec<String>,
+    pub removed_columns: Vec<String>,
+    pub reordered: bool,
+    /// Each compared column: its name and where it is in each file.
+    pub shared: Vec<(String, usize, usize)>,
+}
+
+pub fn schema(before: &[String], after: &[String], ignore: &[String]) -> Schema {
+    let added_columns: Vec<String> = after
+        .iter()
+        .filter(|c| !before.contains(c))
+        .cloned()
+        .collect();
+    let removed_columns: Vec<String> = before
+        .iter()
+        .filter(|c| !after.contains(c))
+        .cloned()
+        .collect();
+
+    // Only meaningful when the sets match; otherwise added/removed says it.
+    let reordered = added_columns.is_empty() && removed_columns.is_empty() && before != after;
+
+    // Compare only the columns both files have; a column that exists on one
+    // side is a schema change, already reported, and would otherwise show up
+    // again as a change on every single row.
+    //
+    // Ignored columns drop out here too. The usual reason is a timestamp that
+    // moves on every export and drowns the fields anyone cares about, and the
+    // point of dropping it at this step is that an ignored column cannot make
+    // a row count as changed, it is not compared at all rather than compared
+    // and forgiven.
+    let shared = before
+        .iter()
+        .filter(|c| !ignore.contains(c))
+        .filter_map(|c| {
+            let b = before.iter().position(|h| h == c)?;
+            let a = after.iter().position(|h| h == c)?;
+            Some((c.clone(), b, a))
+        })
+        .collect();
+
+    Schema {
+        added_columns,
+        removed_columns,
+        reordered,
+        shared,
+    }
+}
+
+/// The compared columns that differ between two rows with the same key.
+pub fn changed_fields<S: AsRef<str>>(
+    shared: &[(String, usize, usize)],
+    before: &[S],
+    after: &[S],
+    tol: Tolerance,
+) -> Vec<(String, String, String)> {
+    let mut fields = Vec::new();
+    for (column, bi, ai) in shared {
+        let b = field(before, *bi);
+        let a = field(after, *ai);
+        if !tol.same(b, a) {
+            fields.push((column.clone(), b.to_string(), a.to_string()));
+        }
+    }
+    fields
 }
 
 pub fn compare(
@@ -138,45 +237,13 @@ pub fn compare(
     if keys.is_empty() {
         return Err("at least one key column is needed".into());
     }
-    let bk = key_indices(before, keys, "first")?;
-    let ak = key_indices(after, keys, "second")?;
-
-    let added_columns: Vec<String> = after
-        .header
-        .iter()
-        .filter(|c| !before.header.contains(c))
-        .cloned()
-        .collect();
-    let removed_columns: Vec<String> = before
-        .header
-        .iter()
-        .filter(|c| !after.header.contains(c))
-        .cloned()
-        .collect();
-
-    // Only meaningful when the sets match; otherwise added/removed says it.
-    let reordered =
-        added_columns.is_empty() && removed_columns.is_empty() && before.header != after.header;
+    let bk = key_indices(&before.header, keys, "first")?;
+    let ak = key_indices(&after.header, keys, "second")?;
+    let schema = schema(&before.header, &after.header, ignore);
 
     let (bmap, mut dupes) = index(before, &bk);
     let (amap, adupes) = index(after, &ak);
     dupes.extend(adupes);
-
-    // Compare only the columns both files have; a column that exists on one
-    // side is a schema change, already reported, and would otherwise show up
-    // again as a change on every single row.
-    //
-    // Ignored columns drop out here too. The usual reason is a timestamp that
-    // moves on every export and drowns the fields anyone cares about, and the
-    // point of dropping it at this step is that an ignored column cannot make
-    // a row count as changed, it is not compared at all rather than compared
-    // and forgiven.
-    let shared: Vec<&String> = before
-        .header
-        .iter()
-        .filter(|c| after.header.contains(c))
-        .filter(|c| !ignore.contains(c))
-        .collect();
 
     let mut added_rows = Vec::new();
     let mut removed_rows = Vec::new();
@@ -187,14 +254,7 @@ pub fn compare(
         match amap.get(k) {
             None => removed_rows.push(k.clone()),
             Some(arow) => {
-                let mut fields = Vec::new();
-                for col in &shared {
-                    let b = before.field(brow, before.column(col).unwrap());
-                    let a = after.field(arow, after.column(col).unwrap());
-                    if !tol.same(b, a) {
-                        fields.push(((*col).clone(), b.to_string(), a.to_string()));
-                    }
-                }
+                let fields = changed_fields(&schema.shared, brow, arow, tol);
                 if fields.is_empty() {
                     unchanged += 1;
                 } else {
@@ -223,9 +283,9 @@ pub fn compare(
     changed.sort_by(|a, b| a.key.cmp(&b.key));
 
     Ok(Report {
-        added_columns,
-        removed_columns,
-        reordered,
+        added_columns: schema.added_columns,
+        removed_columns: schema.removed_columns,
+        reordered: schema.reordered,
         added_rows,
         removed_rows,
         changed,

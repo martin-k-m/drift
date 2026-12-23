@@ -2,8 +2,12 @@
 
 mod csv;
 mod diff;
+mod external;
 mod json;
 
+use diff::{Change, Key, List, Report};
+use std::io::{self, Write};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 const USAGE: &str = "\
@@ -18,6 +22,8 @@ options:
   -e, --epsilon <n>    treat numbers within n of each other as unchanged
   -d, --delimiter <c>  field separator; a single character, or the word tab
                        (also \\t) for a tab. defaults to a comma
+      --max-memory <n> sort on disk and use about this much memory: 500M, 2G
+      --temp-dir <dir> where --max-memory puts its temporary files
       --summary        print only the counts, not the per-field detail
       --json           write the report as JSON instead of for a person
       --quiet          print nothing; use the exit code
@@ -47,6 +53,8 @@ struct Args {
     summary: bool,
     delimiter: char,
     tol: diff::Tolerance,
+    max_memory: Option<usize>,
+    temp_dir: Option<PathBuf>,
 }
 
 /// Resolve a `--delimiter` argument to a single character.
@@ -71,6 +79,22 @@ fn parse_delimiter(raw: &str) -> Result<char, String> {
     }
 }
 
+/// Read a `--max-memory` value: bytes, or a number of K, M or G (1024s).
+fn parse_size(raw: &str) -> Result<usize, String> {
+    let (digits, unit) = match raw.char_indices().last() {
+        Some((i, 'k' | 'K')) => (&raw[..i], 1 << 10),
+        Some((i, 'm' | 'M')) => (&raw[..i], 1 << 20),
+        Some((i, 'g' | 'G')) => (&raw[..i], 1 << 30),
+        _ => (raw, 1),
+    };
+    digits
+        .parse::<usize>()
+        .ok()
+        .and_then(|n| n.checked_mul(unit))
+        .filter(|&n| n > 0)
+        .ok_or_else(|| format!("--max-memory wants a size like 500M or 2G, got {raw:?}"))
+}
+
 fn parse_args() -> Result<Option<Args>, String> {
     let mut positional = Vec::new();
     let mut keys: Vec<String> = Vec::new();
@@ -84,6 +108,8 @@ fn parse_args() -> Result<Option<Args>, String> {
     let mut json = false;
     let mut summary = false;
     let mut delimiter = ',';
+    let mut max_memory = None;
+    let mut temp_dir = None;
 
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -100,6 +126,14 @@ fn parse_args() -> Result<Option<Args>, String> {
             "--no-color" => color = false,
             "--json" => json = true,
             "--summary" => summary = true,
+            "--max-memory" => {
+                let raw = it.next().ok_or("--max-memory needs a size")?;
+                max_memory = Some(parse_size(&raw)?);
+            }
+            "--temp-dir" => {
+                let raw = it.next().ok_or("--temp-dir needs a directory")?;
+                temp_dir = Some(PathBuf::from(raw));
+            }
             "-d" | "--delimiter" => {
                 let raw = it.next().ok_or("--delimiter needs a character")?;
                 delimiter = parse_delimiter(&raw)?;
@@ -147,6 +181,10 @@ fn parse_args() -> Result<Option<Args>, String> {
         ));
     }
 
+    if temp_dir.is_some() && max_memory.is_none() {
+        return Err("--temp-dir only applies with --max-memory".into());
+    }
+
     Ok(Some(Args {
         before: positional[0].clone(),
         after: positional[1].clone(),
@@ -161,6 +199,8 @@ fn parse_args() -> Result<Option<Args>, String> {
             Some(e) => diff::Tolerance::Absolute(e),
             None => diff::Tolerance::Exact,
         },
+        max_memory,
+        temp_dir,
     }))
 }
 
@@ -189,47 +229,75 @@ fn main() -> ExitCode {
         }
     };
 
-    let (before, after) = match (
-        read(&args.before, args.delimiter),
-        read(&args.after, args.delimiter),
-    ) {
-        (Ok(b), Ok(a)) => (b, a),
-        (Err(e), _) | (_, Err(e)) => {
-            eprintln!("drift: {e}");
-            return ExitCode::from(2);
-        }
-    };
-
-    let report = match diff::compare(&before, &after, &args.keys, &args.ignore, args.tol) {
-        Ok(r) => r,
+    match run(&args) {
+        Ok(true) => ExitCode::from(1),
+        Ok(false) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("drift: {e}");
-            return ExitCode::from(2);
+            ExitCode::from(2)
         }
+    }
+}
+
+/// Compare the two files and write the report. True if they differ.
+fn run(args: &Args) -> Result<bool, String> {
+    let Some(max_memory) = args.max_memory else {
+        let (before, after) = match (
+            read(&args.before, args.delimiter),
+            read(&args.after, args.delimiter),
+        ) {
+            (Ok(b), Ok(a)) => (b, a),
+            (Err(e), _) | (_, Err(e)) => return Err(e),
+        };
+        let report = diff::compare(&before, &after, &args.keys, &args.ignore, args.tol)?;
+        return emit(args, &report);
     };
 
-    if args.json {
+    let options = external::Options {
+        max_memory,
+        temp_dir: args.temp_dir.clone().unwrap_or_else(std::env::temp_dir),
+        // Only the full JSON report lists everything.
+        keep: match (args.json, args.summary, args.quiet) {
+            (true, false, _) => usize::MAX,
+            (false, false, false) => SHOWN,
+            _ => 0,
+        },
+    };
+    let report = external::compare(
+        &args.before,
+        &args.after,
+        args.delimiter,
+        &args.keys,
+        &args.ignore,
+        args.tol,
+        &options,
+    )?;
+    emit(args, &report)
+}
+
+/// Write the report in the form the options ask for.
+fn emit<K: List<Key>, C: List<Change>>(args: &Args, report: &Report<K, C>) -> Result<bool, String> {
+    let mut out = io::BufWriter::new(io::stdout().lock());
+    let written = if args.json {
         // --json wins over --quiet: a caller asking for the report in a form a
         // script can read has said what they want, and silence is not it.
         // --summary narrows that report to the counts object.
         if args.summary {
-            print!("{}", json::summary(&report));
+            out.write_all(json::summary(report).as_bytes())
         } else {
-            print!("{}", json::report(&report, &args.keys));
+            json::write_report(&mut out, report, &args.keys)
         }
-    } else if !args.quiet {
-        if args.summary {
-            print_summary(&report, args.color);
-        } else {
-            print(&report, args.color);
-        }
-    }
-
-    if report.any() {
-        ExitCode::from(1)
+    } else if args.quiet {
+        Ok(())
+    } else if args.summary {
+        print_summary(&mut out, report, args.color)
     } else {
-        ExitCode::SUCCESS
-    }
+        print(&mut out, report, args.color)
+    };
+    written
+        .and_then(|()| out.flush())
+        .map_err(|e| format!("writing the report: {e}"))?;
+    Ok(report.any())
 }
 
 struct Paint(bool);
@@ -261,37 +329,49 @@ impl Paint {
 /// Same facts as the footer of the full output, plus the schema and duplicate
 /// counts, and nothing per-row. The exit code is unchanged, so this is a
 /// narrower view of the same answer rather than a different one.
-fn print_summary(r: &diff::Report, color: bool) {
+fn print_summary<K: List<Key>, C: List<Change>>(
+    out: &mut impl Write,
+    r: &Report<K, C>,
+    color: bool,
+) -> io::Result<()> {
     let c = Paint(color);
-    println!(
+    writeln!(
+        out,
         "columns · {} added · {} removed",
         r.added_columns.len(),
         r.removed_columns.len()
-    );
-    println!(
+    )?;
+    writeln!(
+        out,
         "rows · {} added · {} removed · {} changed · {} unchanged",
         r.added_rows.len(),
         r.removed_rows.len(),
         r.changed.len(),
         r.unchanged
-    );
+    )?;
     if !r.duplicate_keys.is_empty() {
         // Never hidden, same as the full output: with a repeated key the
         // comparison used one row each, and the reader has to know.
-        println!(
+        writeln!(
+            out,
             "{}",
             c.yellow(&format!(
                 "warning · {} duplicate key(s); comparison used one row each",
                 r.duplicate_keys.len()
             ))
-        );
+        )?;
     }
+    Ok(())
 }
 
 /// How many individual rows to name before summarising the rest.
 const SHOWN: usize = 20;
 
-fn print(r: &diff::Report, color: bool) {
+fn print<K: List<Key>, C: List<Change>>(
+    out: &mut impl Write,
+    r: &Report<K, C>,
+    color: bool,
+) -> io::Result<()> {
     let c = Paint(color);
 
     if !r.any() {
@@ -300,7 +380,8 @@ fn print(r: &diff::Report, color: bool) {
         // promises that is never hidden. Fall through to print it rather than
         // returning here; otherwise say there are no differences and stop.
         if r.duplicate_keys.is_empty() {
-            println!(
+            writeln!(
+                out,
                 "{}",
                 c.dim(&format!(
                     "no differences · {} {}",
@@ -311,42 +392,44 @@ fn print(r: &diff::Report, color: bool) {
                         "rows match"
                     }
                 ))
-            );
-            return;
+            )?;
+            return Ok(());
         }
     }
 
     if !r.added_columns.is_empty() || !r.removed_columns.is_empty() || r.reordered {
-        println!("schema");
+        writeln!(out, "schema")?;
         for col in &r.removed_columns {
-            println!("  {} column {col}", c.red("−"));
+            writeln!(out, "  {} column {col}", c.red("−"))?;
         }
         for col in &r.added_columns {
-            println!("  {} column {col}", c.green("+"));
+            writeln!(out, "  {} column {col}", c.green("+"))?;
         }
         if r.reordered {
-            println!("  {} columns reordered", c.yellow("~"));
+            writeln!(out, "  {} columns reordered", c.yellow("~"))?;
         }
-        println!();
+        writeln!(out)?;
     }
 
     if !r.changed.is_empty() {
-        println!("changed · {}", r.changed.len());
-        for ch in r.changed.iter().take(SHOWN) {
-            println!("  {}", c.yellow(&diff::show_key(&ch.key)));
+        writeln!(out, "changed · {}", r.changed.len())?;
+        r.changed.each(SHOWN, &mut |ch| {
+            writeln!(out, "  {}", c.yellow(&diff::show_key(&ch.key)))?;
             for (col, b, a) in &ch.fields {
-                println!("    {col}: {} → {}", c.red(b), c.green(a));
+                writeln!(out, "    {col}: {} → {}", c.red(b), c.green(a))?;
             }
-        }
+            Ok(())
+        })?;
         if r.changed.len() > SHOWN {
             // Never silently truncate: a diff that hides rows without saying so
             // reads as a complete answer and is not one.
-            println!(
+            writeln!(
+                out,
                 "  {}",
                 c.dim(&format!("… and {} more", r.changed.len() - SHOWN))
-            );
+            )?;
         }
-        println!();
+        writeln!(out)?;
     }
 
     for (label, keys, mark) in [
@@ -356,31 +439,36 @@ fn print(r: &diff::Report, color: bool) {
         if keys.is_empty() {
             continue;
         }
-        println!("{label} · {}", keys.len());
-        for k in keys.iter().take(SHOWN) {
-            println!("  {mark} {}", diff::show_key(k));
-        }
+        writeln!(out, "{label} · {}", keys.len())?;
+        keys.each(SHOWN, &mut |k| {
+            writeln!(out, "  {mark} {}", diff::show_key(k))
+        })?;
         if keys.len() > SHOWN {
-            println!("  {}", c.dim(&format!("… and {} more", keys.len() - SHOWN)));
+            writeln!(
+                out,
+                "  {}",
+                c.dim(&format!("… and {} more", keys.len() - SHOWN))
+            )?;
         }
-        println!();
+        writeln!(out)?;
     }
 
     if !r.duplicate_keys.is_empty() {
-        println!(
+        writeln!(
+            out,
             "{}",
             c.yellow(&format!(
                 "warning · {} duplicate key(s); comparison used one row each",
                 r.duplicate_keys.len()
             ))
-        );
-        for k in r.duplicate_keys.iter().take(SHOWN) {
-            println!("  {}", diff::show_key(k));
-        }
-        println!();
+        )?;
+        r.duplicate_keys
+            .each(SHOWN, &mut |k| writeln!(out, "  {}", diff::show_key(k)))?;
+        writeln!(out)?;
     }
 
-    println!(
+    writeln!(
+        out,
         "{}",
         c.dim(&format!(
             "{} unchanged · {} changed · {} added · {} removed",
@@ -389,5 +477,6 @@ fn print(r: &diff::Report, color: bool) {
             r.added_rows.len(),
             r.removed_rows.len()
         ))
-    );
+    )?;
+    Ok(())
 }

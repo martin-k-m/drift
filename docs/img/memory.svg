@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 560" width="1000" height="560" font-family="system-ui, Segoe UI, Arial, sans-serif" font-size="15" fill="#15233b">
+<rect width="1000" height="560" fill="#fff"/>
+<text x="40" y="36" font-size="23" font-weight="700">Comparing two large CSV files: peak memory and time</text>
+<text x="40" y="62" fill="#53617a">Full JSON report, one machine, one run each, byte-identical output. Every run was capped at 12 GB of address space.</text>
+<rect x="40" y="80" width="14" height="14" fill="#ab1a39"/><text x="60" y="92">in memory</text>
+<rect x="172" y="80" width="14" height="14" fill="#2b47d6"/><text x="192" y="92">--max-memory 64M</text>
+<rect x="360" y="80" width="14" height="14" fill="#1c7c54"/><text x="380" y="92">--max-memory 256M</text>
+<text x="50" y="128" font-weight="700">Peak memory, MB (log scale)</text>
+<path d="M50 490H470" stroke="#15233b"/>
+<rect x="63.0" y="187.4" width="130.0" height="302.6" fill="#ab1a39"/>
+<text x="128.0" y="182.4" text-anchor="middle" font-size="12">1,093</text>
+<rect x="195.0" y="357.6" width="130.0" height="132.4" fill="#2b47d6"/>
+<text x="260.0" y="352.6" text-anchor="middle" font-size="12">47</text>
+<rect x="327.0" y="324.7" width="130.0" height="165.3" fill="#1c7c54"/>
+<text x="392.0" y="319.7" text-anchor="middle" font-size="12">86</text>
+<text x="260.0" y="512" text-anchor="middle">1M rows</text>
+<text x="260.0" y="532" text-anchor="middle" fill="#53617a">92 MB of CSV</text>
+<text x="540" y="128" font-weight="700">Seconds</text>
+<path d="M540 490H960" stroke="#15233b"/>
+<rect x="553.0" y="194.3" width="130.0" height="295.7" fill="#ab1a39"/>
+<text x="618.0" y="189.3" text-anchor="middle" font-size="12">17</text>
+<rect x="685.0" y="416.3" width="130.0" height="73.7" fill="#2b47d6"/>
+<text x="750.0" y="411.3" text-anchor="middle" font-size="12">4.2</text>
+<rect x="817.0" y="421.1" width="130.0" height="68.9" fill="#1c7c54"/>
+<text x="882.0" y="416.1" text-anchor="middle" font-size="12">3.9</text>
+<text x="750.0" y="512" text-anchor="middle">1M rows</text>
+<text x="750.0" y="532" text-anchor="middle" fill="#53617a">92 MB of CSV</text>
+</svg>

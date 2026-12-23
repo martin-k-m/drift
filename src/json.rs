@@ -18,31 +18,43 @@
 //! produces output that parses *most* of the time, which is worse than output
 //! that never does, so [`escape`] is tested against each class directly.
 
-use crate::diff::{Change, Report};
+use crate::diff::{Change, Key, List, Report};
+use std::io::{self, Write};
 
-/// Render a report as a JSON object, newline-terminated.
+/// Write a report as a JSON object, newline-terminated.
 ///
 /// The shape mirrors [`Report`] with one addition: `identical`, so a consumer
 /// can branch without re-deriving it from four empty arrays and getting the
 /// duplicate-key case wrong.
-pub fn report(r: &Report, keys: &[String]) -> String {
-    let mut out = String::with_capacity(1024);
-    out.push_str("{\n");
-
-    push_field(&mut out, "identical", &bool_of(!r.any()), false);
-    push_raw(&mut out, "keys", &array(keys));
-    push_raw(&mut out, "addedColumns", &array(&r.added_columns));
-    push_raw(&mut out, "removedColumns", &array(&r.removed_columns));
-    push_field(&mut out, "columnsReordered", &bool_of(r.reordered), false);
-    push_raw(&mut out, "addedRows", &key_array(&r.added_rows));
-    push_raw(&mut out, "removedRows", &key_array(&r.removed_rows));
-    push_raw(&mut out, "duplicateKeys", &key_array(&r.duplicate_keys));
-    push_raw(&mut out, "changed", &changes(&r.changed));
+///
+/// The lists are written an item at a time, so a report that lives on disk is
+/// never held in memory whole.
+pub fn write_report<W: Write, K: List<Key>, C: List<Change>>(
+    out: &mut W,
+    r: &Report<K, C>,
+    keys: &[String],
+) -> io::Result<()> {
+    writeln!(out, "{{")?;
+    writeln!(out, "  \"identical\": {},", !r.any())?;
+    writeln!(out, "  \"keys\": {},", array(keys))?;
+    writeln!(out, "  \"addedColumns\": {},", array(&r.added_columns))?;
+    writeln!(out, "  \"removedColumns\": {},", array(&r.removed_columns))?;
+    writeln!(out, "  \"columnsReordered\": {},", r.reordered)?;
+    key_array(out, "addedRows", &r.added_rows)?;
+    key_array(out, "removedRows", &r.removed_rows)?;
+    key_array(out, "duplicateKeys", &r.duplicate_keys)?;
+    changes(out, &r.changed)?;
     // Counts last, and `unchanged` without a trailing comma.
-    out.push_str(&format!("  \"unchanged\": {}\n", r.unchanged));
+    writeln!(out, "  \"unchanged\": {}", r.unchanged)?;
+    writeln!(out, "}}")
+}
 
-    out.push_str("}\n");
-    out
+/// [`write_report`] into a string.
+#[allow(dead_code)]
+pub fn report(r: &Report, keys: &[String]) -> String {
+    let mut out = Vec::new();
+    write_report(&mut out, r, keys).expect("writing to memory cannot fail");
+    String::from_utf8(out).expect("every part of the report is UTF-8")
 }
 
 /// Render just the counts, for `--summary --json`.
@@ -50,7 +62,7 @@ pub fn report(r: &Report, keys: &[String]) -> String {
 /// The full report carries every key and field; a caller that only wants the
 /// shape of the change wants numbers, so this is those and nothing per-row.
 /// `identical` is kept so the same branch works as on the full report.
-pub fn summary(r: &Report) -> String {
+pub fn summary<K: List<Key>, C: List<Change>>(r: &Report<K, C>) -> String {
     let mut out = String::with_capacity(256);
     out.push_str("{\n");
     push_field(&mut out, "identical", &bool_of(!r.any()), false);
@@ -104,48 +116,50 @@ fn array(items: &[String]) -> String {
     format!("[{}]", inner.join(", "))
 }
 
-/// A key is several fields, so it serialises as an array of strings.
+/// A list of keys. A key is several fields, so each one is an array of strings.
 ///
 /// Not the joined display form: joining is for people, and a consumer that has
 /// to split `"a · b"` back apart is one whose data cannot contain the
 /// separator. The parts go over intact.
-fn key_array(keys: &[Vec<String>]) -> String {
-    if keys.is_empty() {
-        return "[]".to_string();
-    }
-    let inner: Vec<String> = keys.iter().map(|k| array(k)).collect();
-    format!("[{}]", inner.join(", "))
+fn key_array<W: Write>(out: &mut W, name: &str, keys: &impl List<Key>) -> io::Result<()> {
+    write!(out, "  \"{name}\": [")?;
+    let mut separator = "";
+    keys.each(usize::MAX, &mut |k| {
+        write!(out, "{separator}{}", array(k))?;
+        separator = ", ";
+        Ok(())
+    })?;
+    writeln!(out, "],")
 }
 
-fn changes(changed: &[Change]) -> String {
+fn changes<W: Write>(out: &mut W, changed: &impl List<Change>) -> io::Result<()> {
     if changed.is_empty() {
-        return "[]".to_string();
+        return writeln!(out, "  \"changed\": [],");
     }
-    let mut out = String::from("[\n");
-    for (i, c) in changed.iter().enumerate() {
-        out.push_str("    {\n");
-        out.push_str(&format!("      \"key\": {},\n", array(&c.key)));
-        out.push_str("      \"fields\": [\n");
+    writeln!(out, "  \"changed\": [")?;
+    let mut separator = "";
+    changed.each(usize::MAX, &mut |c| {
+        writeln!(out, "{separator}    {{")?;
+        writeln!(out, "      \"key\": {},", array(&c.key))?;
+        writeln!(out, "      \"fields\": [")?;
         for (j, (column, before, after)) in c.fields.iter().enumerate() {
-            out.push_str(&format!(
+            write!(
+                out,
                 "        {{ \"column\": \"{}\", \"before\": \"{}\", \"after\": \"{}\" }}",
                 escape(column),
                 escape(before),
                 escape(after)
-            ));
+            )?;
             if j + 1 < c.fields.len() {
-                out.push(',');
+                write!(out, ",")?;
             }
-            out.push('\n');
+            writeln!(out)?;
         }
-        out.push_str("      ]\n    }");
-        if i + 1 < changed.len() {
-            out.push(',');
-        }
-        out.push('\n');
-    }
-    out.push_str("  ]");
-    out
+        write!(out, "      ]\n    }}")?;
+        separator = ",\n";
+        Ok(())
+    })?;
+    writeln!(out, "\n  ],")
 }
 
 /// Escape a string for a JSON double-quoted context.

@@ -42,6 +42,25 @@ jobs:
       # and pinning them here would fail on style, not on compatibility.
       - run: cargo test --all
 
+  # --max-memory has to print exactly what the in-memory mode prints, fail
+  # cleanly on a full disk, and stay inside a capped address space. The last
+  # step plants bugs in a copy of the source and requires each to be caught.
+  bounded-memory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release
+      - run: python3 scripts/compare_modes.py --drift target/release/drift --pairs 1500
+      - name: Full disk
+        run: |
+          mkdir "$RUNNER_TEMP/small"
+          sudo mount -t tmpfs -o size=8m,mode=1777 tmpfs "$RUNNER_TEMP/small"
+          python3 scripts/disk_full.py --drift target/release/drift --small-dir "$RUNNER_TEMP/small"
+      - run: python3 scripts/memory.py --drift target/release/drift --check
+      - run: python3 scripts/plant_bugs.py
+
   # A change to the diff code that is meant to alter only speed must not alter a
   # byte of output. This builds the base commit of the pull request and the new
   # one, and compares them on random files with many repeated keys. A change
