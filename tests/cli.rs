@@ -372,3 +372,34 @@ fn a_reader_that_goes_away_is_not_a_crash() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{err}");
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_name_that_is_not_utf8_still_opens() {
+    use std::os::unix::ffi::OsStrExt;
+    let s = Scratch::new();
+    let path = s.dir.join(std::ffi::OsStr::from_bytes(b"f\xff.csv"));
+    fs::write(&path, "id\n1\n").unwrap();
+    let out = Command::new(BIN)
+        .arg(&path)
+        .arg(&path)
+        .args(["--key", "id"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn a_quote_or_line_break_is_not_a_delimiter() {
+    let s = Scratch::new();
+    let a = s.write("a.csv", "id,v\n1,a\n");
+    for d in ["\"", "\n", "\r"] {
+        let (code, _, err) = run(&[&a, &a, "--key", "id", "--delimiter", d]);
+        assert_eq!(code, 2, "{d:?} {err}");
+    }
+}

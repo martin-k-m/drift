@@ -4,7 +4,9 @@ mod csv;
 mod diff;
 mod json;
 
+use std::ffi::OsString;
 use std::io::{ErrorKind, Write};
+use std::path::Path;
 use std::process::ExitCode;
 
 /// Write to stdout without the panic `println!` raises when the reader has gone
@@ -59,8 +61,8 @@ still compared exactly: a value that does not parse is never waved through.
 ";
 
 struct Args {
-    before: String,
-    after: String,
+    before: OsString,
+    after: OsString,
     keys: Vec<String>,
     ignore: Vec<String>,
     quiet: bool,
@@ -79,6 +81,7 @@ struct Args {
 /// character used, which would silently ignore the rest.
 fn parse_delimiter(raw: &str) -> Result<char, String> {
     match raw {
+        "\"" | "\n" | "\r" => Err(format!("--delimiter cannot be {raw:?}")),
         "tab" | "\\t" => Ok('\t'),
         _ => {
             let mut chars = raw.chars();
@@ -91,6 +94,13 @@ fn parse_delimiter(raw: &str) -> Result<char, String> {
             }
         }
     }
+}
+
+/// The value that follows an option, which has to be text.
+fn value(next: Option<OsString>, missing: &str) -> Result<String, String> {
+    next.ok_or(missing)?
+        .into_string()
+        .map_err(|v| format!("{v:?} is not valid UTF-8"))
 }
 
 fn parse_args() -> Result<Option<Args>, String> {
@@ -107,9 +117,11 @@ fn parse_args() -> Result<Option<Args>, String> {
     let mut summary = false;
     let mut delimiter = ',';
 
-    let mut it = std::env::args().skip(1);
-    while let Some(a) = it.next() {
-        match a.as_str() {
+    // `args_os`, because `args` panics on a file name that is not UTF-8.
+    let mut it = std::env::args_os().skip(1);
+    while let Some(raw_arg) = it.next() {
+        let a = raw_arg.to_string_lossy();
+        match a.as_ref() {
             "-h" | "--help" => {
                 emit(format_args!("{USAGE}"));
                 return Ok(None);
@@ -123,19 +135,19 @@ fn parse_args() -> Result<Option<Args>, String> {
             "--json" => json = true,
             "--summary" => summary = true,
             "-d" | "--delimiter" => {
-                let raw = it.next().ok_or("--delimiter needs a character")?;
+                let raw = value(it.next(), "--delimiter needs a character")?;
                 delimiter = parse_delimiter(&raw)?;
             }
             "-k" | "--key" => {
-                let raw = it.next().ok_or("--key needs a column name")?;
+                let raw = value(it.next(), "--key needs a column name")?;
                 keys.extend(split_columns(&raw));
             }
             "-i" | "--ignore" => {
-                let raw = it.next().ok_or("--ignore needs a column name")?;
+                let raw = value(it.next(), "--ignore needs a column name")?;
                 ignore.extend(split_columns(&raw));
             }
             "-e" | "--epsilon" => {
-                let raw = it.next().ok_or("--epsilon needs a number")?;
+                let raw = value(it.next(), "--epsilon needs a number")?;
                 let v: f64 = raw
                     .parse()
                     .map_err(|_| format!("--epsilon wants a number, got {raw:?}"))?;
@@ -147,7 +159,7 @@ fn parse_args() -> Result<Option<Args>, String> {
             s if s.starts_with('-') && s.len() > 1 => {
                 return Err(format!("unknown option {s}"));
             }
-            s => positional.push(s.to_string()),
+            _ => positional.push(raw_arg.clone()),
         }
     }
 
@@ -186,9 +198,10 @@ fn parse_args() -> Result<Option<Args>, String> {
     }))
 }
 
-fn read(path: &str, delimiter: char) -> Result<csv::Table, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    csv::parse_with(&text, delimiter).map_err(|e| format!("{path}: {e}"))
+fn read(path: &OsString, delimiter: char) -> Result<csv::Table, String> {
+    let path = Path::new(path);
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    csv::parse_with(&text, delimiter).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Split a comma-separated column list, dropping blanks so `--key id,` and a

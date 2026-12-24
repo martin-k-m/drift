@@ -9,6 +9,8 @@ downloadable artefact. 0.2.0 is the first release.
 
 ## Unreleased
 
+- A file name that is not UTF-8 crashed the program. `--delimiter` now refuses
+  a quote or a line break, which gave nonsense.
 - `drift ... --json | head` panicked and exited 101 once the reader closed the
   pipe. It now exits with the usual code.
 - With `--epsilon`, different integers past 2^53, such as long ids, could be
