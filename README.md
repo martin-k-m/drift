@@ -107,7 +107,7 @@ flowchart LR
 - **`--epsilon` only applies where both values are numbers.** Text is compared exactly.
 - **Output is sorted,** so two runs over the same input are identical and the result can be saved as a fixture.
 - **Long lists are cut at 20 entries,** and the output still says how many there are.
-- **The CSV reader is written by hand,** about a hundred lines of code. It handles quoted fields, doubled quotes, commas and newlines inside quotes, `\r\n` and `\n`, short and long rows, a leading byte order mark and a missing final newline.
+- **The CSV reader is written by hand,** about a hundred lines of code. It handles quoted fields, doubled quotes, commas and newlines inside quotes, `\r\n` and `\n`, short and long rows (values past the header are compared too), columns that share a name, a leading byte order mark and a missing final newline.
 
 The hard part is deciding what counts as the same row. The key rules above are the answer to that.
 
@@ -115,8 +115,8 @@ The hard part is deciding what counts as the same row. The key rules above are t
 
 | What | Result |
 |---|---|
-| Unit tests: diff logic, CSV reader, JSON writer | 69 pass |
-| Tests that run the built binary and check output and exit codes | 25 pass |
+| Unit tests: diff logic, CSV reader, JSON writer | 74 pass |
+| Tests that run the built binary and check output and exit codes | 28 pass |
 | Comparison with a second diff, on 300 random pairs of tables from a fixed seed | Counts match on every pair |
 | Platforms | CI runs the tests on Linux, Windows and macOS, and again on Rust 1.74, the minimum version |
 
