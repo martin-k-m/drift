@@ -403,3 +403,98 @@ fn a_quote_or_line_break_is_not_a_delimiter() {
         assert_eq!(code, 2, "{d:?} {err}");
     }
 }
+
+#[test]
+fn epsilon_sees_a_difference_in_the_last_digits_of_a_long_decimal() {
+    let s = Scratch::new();
+    // Each pair reads as one f64.
+    for (x, y) in [
+        ("12345678901234.5678", "12345678901234.5679"),
+        ("0.30000000000000000001", "0.30000000000000000009"),
+        ("-9007199254740993.0", "-9007199254740992.0"),
+        ("1.2345678901234567e400", "1.2345678901234568e400"),
+    ] {
+        let a = s.write("a.csv", &format!("id,v\n1,{x}\n"));
+        let b = s.write("b.csv", &format!("id,v\n1,{y}\n"));
+        let eps = if x.starts_with("0.3") {
+            "1e-21"
+        } else {
+            "0.000001"
+        };
+        let (code, out, err) = run(&[&a, &b, "--key", "id", "--epsilon", eps]);
+        assert_eq!(code, 1, "{x} {y} {out} {err}");
+    }
+}
+
+#[test]
+fn epsilon_includes_a_difference_of_exactly_epsilon() {
+    let s = Scratch::new();
+    for (x, y, eps) in [
+        ("10.1", "10.2", "0.1"),
+        ("12345678901234.567801", "12345678901234.567802", "0.000001"),
+        ("-0.05", "0.05", "0.1"),
+        ("0.1", "0.4", "0.3"),
+        ("1.5e3", "1500.000", "0"),
+        (".5", "+5e-1", "0"),
+        ("0e999999999999999999999", "-0.0", "0"),
+        ("1e-999999999", "0", "1e-9"),
+    ] {
+        let a = s.write("a.csv", &format!("id,v\n1,{x}\n"));
+        let b = s.write("b.csv", &format!("id,v\n1,{y}\n"));
+        let (code, out, err) = run(&[&a, &b, "--key", "id", "--epsilon", eps]);
+        assert_eq!(code, 0, "{x} {y} {eps} {out} {err}");
+    }
+}
+
+/// No control character but the line ends drift writes itself.
+fn assert_no_control(text: &str) {
+    assert!(
+        !text.chars().any(|c| c.is_control() && c != '\n'),
+        "{text:?}"
+    );
+}
+
+#[test]
+fn text_output_does_not_pass_control_characters_to_the_terminal() {
+    let s = Scratch::new();
+    let e = "\u{1b}[2J\u{7}\u{9b}\u{7f}\r";
+    // In a column name, a key, a value on each side and a duplicate key.
+    let a = s.write(
+        "a.csv",
+        &format!("id,\"v{e}\",\"old{e}\"\n\"k{e}\",\"x{e}\",1\n\"r{e}\",1,1\n\"r{e}\",1,1\n"),
+    );
+    let b = s.write(
+        "b.csv",
+        &format!("id,\"v{e}\",\"new{e}\"\n\"k{e}\",\"y{e}\",1\n\"n{e}\",1,1\n"),
+    );
+    let (code, out, _) = run(&[&a, &b, "--key", "id"]);
+    assert_eq!(code, 1);
+    assert_no_control(&out);
+    assert!(out.contains("\\u{1b}[2J"), "{out}");
+
+    // A header echoed back in an error.
+    let (code, _, err) = run(&[&a, &b, "--key", "nosuch"]);
+    assert_eq!(code, 2);
+    assert_no_control(&err);
+}
+
+#[test]
+fn a_line_break_in_a_cell_cannot_forge_a_line_of_output() {
+    let s = Scratch::new();
+    let a = s.write("a.csv", "id,v\n1,a\n");
+    let b = s.write("b.csv", "id,v\n1,\"b\nadded · 9\"\n");
+    let (code, out, _) = run(&[&a, &b, "--key", "id"]);
+    assert_eq!(code, 1);
+    assert!(out.contains("v: a → b\\nadded · 9"), "{out}");
+}
+
+#[test]
+fn json_output_has_no_raw_control_characters() {
+    let s = Scratch::new();
+    let a = s.write("a.csv", "id,v\n1,a\n");
+    let b = s.write("b.csv", "id,v\n1,\"\u{1b}\u{7f}\u{9b}\"\n");
+    let (code, out, _) = run(&[&a, &b, "--key", "id", "--json"]);
+    assert_eq!(code, 1);
+    assert_no_control(&out);
+    assert!(out.contains("\\u001b\\u007f\\u009b"), "{out}");
+}
