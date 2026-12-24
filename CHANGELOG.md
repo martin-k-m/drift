@@ -9,6 +9,8 @@ downloadable artefact. 0.2.0 is the first release.
 
 ## Unreleased
 
+## 0.2.1
+
 ### Fixed
 - A blank line in the middle of a file was read as a row with an empty key, so
   it showed up in the diff as an added or removed row keyed by nothing. Blank
