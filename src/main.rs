@@ -4,7 +4,29 @@ mod csv;
 mod diff;
 mod json;
 
+use std::io::{ErrorKind, Write};
 use std::process::ExitCode;
+
+/// Write to stdout without the panic `println!` raises when the reader has gone
+/// away, as under `| head`. The exit code still says whether the data moved.
+/// Any other failure, such as a full disk, is exit 2.
+fn emit(text: std::fmt::Arguments) {
+    if let Err(e) = std::io::stdout().write_fmt(text) {
+        if e.kind() != ErrorKind::BrokenPipe {
+            eprintln!("drift: cannot write output: {e}");
+            std::process::exit(2);
+        }
+    }
+}
+
+macro_rules! out {
+    () => {
+        emit(format_args!("\n"))
+    };
+    ($($arg:tt)*) => {
+        emit(format_args!("{}\n", format_args!($($arg)*)))
+    };
+}
 
 const USAGE: &str = "\
 drift: diff two tabular datasets
@@ -89,11 +111,11 @@ fn parse_args() -> Result<Option<Args>, String> {
     while let Some(a) = it.next() {
         match a.as_str() {
             "-h" | "--help" => {
-                print!("{USAGE}");
+                emit(format_args!("{USAGE}"));
                 return Ok(None);
             }
             "-V" | "--version" => {
-                println!("drift {}", env!("CARGO_PKG_VERSION"));
+                out!("drift {}", env!("CARGO_PKG_VERSION"));
                 return Ok(None);
             }
             "--quiet" => quiet = true,
@@ -213,9 +235,9 @@ fn main() -> ExitCode {
         // script can read has said what they want, and silence is not it.
         // --summary narrows that report to the counts object.
         if args.summary {
-            print!("{}", json::summary(&report));
+            emit(format_args!("{}", json::summary(&report)));
         } else {
-            print!("{}", json::report(&report, &args.keys));
+            emit(format_args!("{}", json::report(&report, &args.keys)));
         }
     } else if !args.quiet {
         if args.summary {
@@ -263,12 +285,12 @@ impl Paint {
 /// narrower view of the same answer rather than a different one.
 fn print_summary(r: &diff::Report, color: bool) {
     let c = Paint(color);
-    println!(
+    out!(
         "columns · {} added · {} removed",
         r.added_columns.len(),
         r.removed_columns.len()
     );
-    println!(
+    out!(
         "rows · {} added · {} removed · {} changed · {} unchanged",
         r.added_rows.len(),
         r.removed_rows.len(),
@@ -278,7 +300,7 @@ fn print_summary(r: &diff::Report, color: bool) {
     if !r.duplicate_keys.is_empty() {
         // Never hidden, same as the full output: with a repeated key the
         // comparison used one row each, and the reader has to know.
-        println!(
+        out!(
             "{}",
             c.yellow(&format!(
                 "warning · {} duplicate key(s); comparison used one row each",
@@ -300,7 +322,7 @@ fn print(r: &diff::Report, color: bool) {
         // promises that is never hidden. Fall through to print it rather than
         // returning here; otherwise say there are no differences and stop.
         if r.duplicate_keys.is_empty() {
-            println!(
+            out!(
                 "{}",
                 c.dim(&format!(
                     "no differences · {} {}",
@@ -317,36 +339,36 @@ fn print(r: &diff::Report, color: bool) {
     }
 
     if !r.added_columns.is_empty() || !r.removed_columns.is_empty() || r.reordered {
-        println!("schema");
+        out!("schema");
         for col in &r.removed_columns {
-            println!("  {} column {col}", c.red("−"));
+            out!("  {} column {col}", c.red("−"));
         }
         for col in &r.added_columns {
-            println!("  {} column {col}", c.green("+"));
+            out!("  {} column {col}", c.green("+"));
         }
         if r.reordered {
-            println!("  {} columns reordered", c.yellow("~"));
+            out!("  {} columns reordered", c.yellow("~"));
         }
-        println!();
+        out!();
     }
 
     if !r.changed.is_empty() {
-        println!("changed · {}", r.changed.len());
+        out!("changed · {}", r.changed.len());
         for ch in r.changed.iter().take(SHOWN) {
-            println!("  {}", c.yellow(&diff::show_key(&ch.key)));
+            out!("  {}", c.yellow(&diff::show_key(&ch.key)));
             for (col, b, a) in &ch.fields {
-                println!("    {col}: {} → {}", c.red(b), c.green(a));
+                out!("    {col}: {} → {}", c.red(b), c.green(a));
             }
         }
         if r.changed.len() > SHOWN {
             // Never silently truncate: a diff that hides rows without saying so
             // reads as a complete answer and is not one.
-            println!(
+            out!(
                 "  {}",
                 c.dim(&format!("… and {} more", r.changed.len() - SHOWN))
             );
         }
-        println!();
+        out!();
     }
 
     for (label, keys, mark) in [
@@ -356,18 +378,18 @@ fn print(r: &diff::Report, color: bool) {
         if keys.is_empty() {
             continue;
         }
-        println!("{label} · {}", keys.len());
+        out!("{label} · {}", keys.len());
         for k in keys.iter().take(SHOWN) {
-            println!("  {mark} {}", diff::show_key(k));
+            out!("  {mark} {}", diff::show_key(k));
         }
         if keys.len() > SHOWN {
-            println!("  {}", c.dim(&format!("… and {} more", keys.len() - SHOWN)));
+            out!("  {}", c.dim(&format!("… and {} more", keys.len() - SHOWN)));
         }
-        println!();
+        out!();
     }
 
     if !r.duplicate_keys.is_empty() {
-        println!(
+        out!(
             "{}",
             c.yellow(&format!(
                 "warning · {} duplicate key(s); comparison used one row each",
@@ -375,12 +397,12 @@ fn print(r: &diff::Report, color: bool) {
             ))
         );
         for k in r.duplicate_keys.iter().take(SHOWN) {
-            println!("  {}", diff::show_key(k));
+            out!("  {}", diff::show_key(k));
         }
-        println!();
+        out!();
     }
 
-    println!(
+    out!(
         "{}",
         c.dim(&format!(
             "{} unchanged · {} changed · {} added · {} removed",

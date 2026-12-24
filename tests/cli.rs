@@ -350,3 +350,25 @@ fn many_repeated_keys_do_not_take_quadratic_time() {
     let out = String::from_utf8_lossy(&out.stdout);
     assert!(out.contains("100000 duplicate key(s)"), "{out}");
 }
+
+#[test]
+fn a_reader_that_goes_away_is_not_a_crash() {
+    let s = Scratch::new();
+    let rows = |v: &str| {
+        let body: String = (0..20_000).map(|i| format!("{i},{v}\n")).collect();
+        format!("id,v\n{body}")
+    };
+    let a = s.write("a.csv", &rows("a"));
+    let b = s.write("b.csv", &rows("b"));
+    let mut child = Command::new(BIN)
+        .args([&a, &b, "--key", "id", "--json"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Close the read end first, as `| head` does.
+    drop(child.stdout.take());
+    let out = child.wait_with_output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+}

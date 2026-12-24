@@ -9,6 +9,8 @@ downloadable artefact. 0.2.0 is the first release.
 
 ## Unreleased
 
+- `drift ... --json | head` panicked and exited 101 once the reader closed the
+  pipe. It now exits with the usual code.
 - With `--epsilon`, different integers past 2^53, such as long ids, could be
   reported as unchanged. Whole numbers are now compared exactly.
 - Values past the last header column were never compared, so a change there was
