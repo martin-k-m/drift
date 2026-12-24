@@ -403,3 +403,28 @@ fn a_quote_or_line_break_is_not_a_delimiter() {
         assert_eq!(code, 2, "{d:?} {err}");
     }
 }
+
+#[test]
+fn epsilon_compares_whole_numbers_of_any_length() {
+    let s = Scratch::new();
+    // Past what an i128 holds, where each pair reads as one f64.
+    let long = "1234567890123456789012345678901234567890";
+    let mut next = long.to_string();
+    next.replace_range(long.len() - 1.., "2");
+    let mut last = long.to_string();
+    last.replace_range(long.len() - 1.., "1");
+    for (x, y, eps, want) in [
+        (last.clone(), next.clone(), "0", 1),
+        (last.clone(), next.clone(), "1", 0),
+        (format!("-{last}"), format!("-{next}"), "0", 1),
+        (last.clone(), format!("-{last}"), "1", 1),
+        (last.clone(), format!("+00{last}"), "0", 0),
+        (format!("1{}", "0".repeat(40)), "9".repeat(40), "0", 1),
+        (format!("1{}", "0".repeat(40)), "9".repeat(40), "1", 0),
+    ] {
+        let a = s.write("a.csv", &format!("id,v\n1,{x}\n"));
+        let b = s.write("b.csv", &format!("id,v\n1,{y}\n"));
+        let (code, out, err) = run(&[&a, &b, "--key", "id", "--epsilon", eps]);
+        assert_eq!(code, want, "{x} {y} {eps} {out} {err}");
+    }
+}
