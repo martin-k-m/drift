@@ -9,6 +9,8 @@ downloadable artefact. 0.2.0 is the first release.
 
 ## Unreleased
 
+- Columns that share a name were all read from the first one, so a change in
+  a later one was reported as no difference. They are now paired in order.
 ## 0.2.1
 
 ### Fixed
