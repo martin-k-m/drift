@@ -96,7 +96,7 @@ impl Tolerance {
             // Integers are subtracted as integers. As f64, two ids past 2^53
             // that differ can round to one number and read as unchanged.
             Tolerance::Absolute(eps) if both_integers(a, b).is_some() => {
-                both_integers(a, b).is_some_and(|d| d as f64 <= eps)
+                both_integers(a, b).is_some_and(|d| d <= eps)
             }
             Tolerance::Absolute(eps) => match (a.trim().parse::<f64>(), b.trim().parse::<f64>()) {
                 // Only when *both* sides are numbers. A column holding "1" and
@@ -118,11 +118,41 @@ impl Tolerance {
     }
 }
 
-/// How far apart two values are, when both are whole numbers.
-fn both_integers(a: &str, b: &str) -> Option<u128> {
-    let x: i128 = a.trim().parse().ok()?;
-    let y: i128 = b.trim().parse().ok()?;
-    Some(x.abs_diff(y))
+/// How far apart two values are, when both are whole numbers. They are
+/// subtracted digit by digit, so no length is too long, and only the
+/// difference is rounded.
+fn both_integers(a: &str, b: &str) -> Option<f64> {
+    let (a_negative, a) = integer(a)?;
+    let (b_negative, b) = integer(b)?;
+    let (big, small) = if (a.len(), a) >= (b.len(), b) {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    // Opposite signs are further apart by the sum of the two.
+    let sign = if a_negative == b_negative { -1 } else { 1 };
+    let mut small = small.bytes().rev();
+    let mut carry = 0;
+    let mut digits = Vec::with_capacity(big.len() + 1);
+    for d in big.bytes().rev() {
+        let other = small.next().map_or(0, |c| (c - b'0') as i8);
+        let sum = (d - b'0') as i8 + sign * other + carry;
+        carry = sum.div_euclid(10);
+        digits.push(b'0' + sum.rem_euclid(10) as u8);
+    }
+    digits.push(b'0' + carry.max(0) as u8);
+    digits.reverse();
+    String::from_utf8(digits).ok()?.parse().ok()
+}
+
+/// The sign and the digits, without leading zeros, of a whole number.
+fn integer(s: &str) -> Option<(bool, &str)> {
+    let s = s.trim();
+    let digits = s.strip_prefix(['-', '+']).unwrap_or(s);
+    if digits.is_empty() || !digits.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    Some((s.starts_with('-'), digits.trim_start_matches('0')))
 }
 
 /// Resolve key column names to indices in one table, naming the file in the
