@@ -5,7 +5,7 @@
 [![CI](https://github.com/martin-k-m/drift/actions/workflows/ci.yml/badge.svg)](https://github.com/martin-k-m/drift/actions/workflows/ci.yml)
 [![crates.io](https://img.shields.io/crates/v/drift-tabular.svg)](https://crates.io/crates/drift-tabular)
 
-**Measured:** with every key present twice and 200,000 rows per file, a fix cut the run from 58.08 s to 0.28 s with the same output (release builds on one laptop). The fix is on `main`, not in 0.2.0 on crates.io. [Details](#speed-when-keys-repeat).
+**Measured:** with every key present twice and 200,000 rows per file, a fix cut the run from 58.08 s to 0.28 s with the same output (release builds on one laptop). The fix is in 0.2.1, not in 0.2.0. [Details](#speed-when-keys-repeat).
 
 <img src="docs/img/diff.png" width="560" alt="Terminal session: two CSV files with rows in a different order, and drift reporting one new column, two changed rows, one removed and one added">
 
@@ -160,7 +160,7 @@ python3 scripts/scaling.py --old ../before/target/release/drift --new target/rel
 - Colour codes are written even when the output is piped or redirected. Use `--no-color` or `NO_COLOR`.
 - The CSV reader does not handle comments or detect encodings.
 - It compares rows and fields of delimited text. It does not read nested data or other file formats.
-- Version 0.2.0 on crates.io is older than `main`. It reads a blank line in the middle of a file as a row with an empty key. `main` skips it. See [CHANGELOG.md](CHANGELOG.md).
+- Version 0.2.0 reads a blank line in the middle of a file as a row with an empty key. 0.2.1 skips it. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Related
 
