@@ -93,6 +93,11 @@ impl Tolerance {
         }
         match self {
             Tolerance::Exact => false,
+            // Integers are subtracted as integers. As f64, two ids past 2^53
+            // that differ can round to one number and read as unchanged.
+            Tolerance::Absolute(eps) if both_integers(a, b).is_some() => {
+                both_integers(a, b).is_some_and(|d| d <= eps)
+            }
             Tolerance::Absolute(eps) => match (a.trim().parse::<f64>(), b.trim().parse::<f64>()) {
                 // Only when *both* sides are numbers. A column holding "1" and
                 // "one" must not be quietly declared equal because one side
@@ -113,6 +118,43 @@ impl Tolerance {
     }
 }
 
+/// How far apart two values are, when both are whole numbers. They are
+/// subtracted digit by digit, so no length is too long, and only the
+/// difference is rounded.
+fn both_integers(a: &str, b: &str) -> Option<f64> {
+    let (a_negative, a) = integer(a)?;
+    let (b_negative, b) = integer(b)?;
+    let (big, small) = if (a.len(), a) >= (b.len(), b) {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    // Opposite signs are further apart by the sum of the two.
+    let sign = if a_negative == b_negative { -1 } else { 1 };
+    let mut small = small.bytes().rev();
+    let mut carry = 0;
+    let mut digits = Vec::with_capacity(big.len() + 1);
+    for d in big.bytes().rev() {
+        let other = small.next().map_or(0, |c| (c - b'0') as i8);
+        let sum = (d - b'0') as i8 + sign * other + carry;
+        carry = sum.div_euclid(10);
+        digits.push(b'0' + sum.rem_euclid(10) as u8);
+    }
+    digits.push(b'0' + carry.max(0) as u8);
+    digits.reverse();
+    String::from_utf8(digits).ok()?.parse().ok()
+}
+
+/// The sign and the digits, without leading zeros, of a whole number.
+fn integer(s: &str) -> Option<(bool, &str)> {
+    let s = s.trim();
+    let digits = s.strip_prefix(['-', '+']).unwrap_or(s);
+    if digits.is_empty() || !digits.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    Some((s.starts_with('-'), digits.trim_start_matches('0')))
+}
+
 /// Resolve key column names to indices in one table, naming the file in the
 /// error so a typo says which side it could not be found on.
 fn key_indices(t: &Table, keys: &[String], which: &str) -> Result<Vec<usize>, String> {
@@ -124,6 +166,20 @@ fn key_indices(t: &Table, keys: &[String], which: &str) -> Result<Vec<usize>, St
                     list(&t.header)
                 )
             })
+        })
+        .collect()
+}
+
+/// Each column as its name and how many of that name came before it, so two
+/// columns sharing a name are two columns and not the first one read twice.
+fn columns(header: &[String]) -> Vec<(&str, usize)> {
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    header
+        .iter()
+        .map(|name| {
+            let next = seen.entry(name).or_insert(0);
+            *next += 1;
+            (name.as_str(), *next - 1)
         })
         .collect()
 }
@@ -141,17 +197,20 @@ pub fn compare(
     let bk = key_indices(before, keys, "first")?;
     let ak = key_indices(after, keys, "second")?;
 
-    let added_columns: Vec<String> = after
-        .header
+    let bcols = columns(&before.header);
+    let acols = columns(&after.header);
+    let bat: HashMap<(&str, usize), usize> = bcols.iter().copied().zip(0..).collect();
+    let aat: HashMap<(&str, usize), usize> = acols.iter().copied().zip(0..).collect();
+
+    let added_columns: Vec<String> = acols
         .iter()
-        .filter(|c| !before.header.contains(c))
-        .cloned()
+        .filter(|c| !bat.contains_key(*c))
+        .map(|c| c.0.to_string())
         .collect();
-    let removed_columns: Vec<String> = before
-        .header
+    let removed_columns: Vec<String> = bcols
         .iter()
-        .filter(|c| !after.header.contains(c))
-        .cloned()
+        .filter(|c| !aat.contains_key(*c))
+        .map(|c| c.0.to_string())
         .collect();
 
     // Only meaningful when the sets match; otherwise added/removed says it.
@@ -171,11 +230,11 @@ pub fn compare(
     // point of dropping it at this step is that an ignored column cannot make
     // a row count as changed, it is not compared at all rather than compared
     // and forgiven.
-    let shared: Vec<&String> = before
-        .header
+    let shared: Vec<(&String, usize, usize)> = bcols
         .iter()
-        .filter(|c| after.header.contains(c))
-        .filter(|c| !ignore.contains(c))
+        .enumerate()
+        .filter(|(i, _)| !ignore.contains(&before.header[*i]))
+        .filter_map(|(i, c)| aat.get(c).map(|&j| (&before.header[i], i, j)))
         .collect();
 
     let mut added_rows = Vec::new();
@@ -188,11 +247,24 @@ pub fn compare(
             None => removed_rows.push(k.clone()),
             Some(arow) => {
                 let mut fields = Vec::new();
-                for col in &shared {
-                    let b = before.field(brow, before.column(col).unwrap());
-                    let a = after.field(arow, after.column(col).unwrap());
+                for &(col, i, j) in &shared {
+                    let b = before.field(brow, i);
+                    let a = after.field(arow, j);
                     if !tol.same(b, a) {
-                        fields.push(((*col).clone(), b.to_string(), a.to_string()));
+                        fields.push((col.clone(), b.to_string(), a.to_string()));
+                    }
+                }
+                // A row longer than its header still carries data, which an
+                // unquoted delimiter in a value produces. Compare what hangs
+                // over, position by position.
+                let bx = brow.get(before.header.len()..).unwrap_or(&[]);
+                let ax = arow.get(after.header.len()..).unwrap_or(&[]);
+                for i in 0..bx.len().max(ax.len()) {
+                    let b = before.field(bx, i);
+                    let a = after.field(ax, i);
+                    if !tol.same(b, a) {
+                        let name = format!("extra field {}", i + 1);
+                        fields.push((name, b.to_string(), a.to_string()));
                     }
                 }
                 if fields.is_empty() {
@@ -663,5 +735,46 @@ a
         let r = cmp("id,v\n3,a\n1,a\n2,a\n", "id,v\n3,z\n1,z\n2,z\n");
         let keys: Vec<String> = r.changed.iter().map(|c| show_key(&c.key)).collect();
         assert_eq!(keys, ["1", "2", "3"]);
+    }
+
+    #[test]
+    fn a_change_under_a_repeated_column_name_is_not_lost() {
+        let r = cmp("id,v,v\n1,a,b\n", "id,v,v\n1,a,CHANGED\n");
+        assert_eq!(r.changed.len(), 1);
+        assert_eq!(
+            r.changed[0].fields[0],
+            ("v".into(), "b".into(), "CHANGED".into())
+        );
+    }
+
+    #[test]
+    fn dropping_one_of_two_same_named_columns_is_a_removed_column() {
+        let r = cmp("id,v,v\n1,a,b\n", "id,v\n1,a\n");
+        assert_eq!(r.removed_columns, ["v"]);
+        assert!(!r.reordered);
+    }
+
+    #[test]
+    fn a_value_past_the_header_is_still_compared() {
+        // An unquoted comma in a value makes exactly this.
+        let r = cmp("id,v\n1,hello, world\n", "id,v\n1,hello, there\n");
+        assert_eq!(r.changed.len(), 1);
+        assert_eq!(r.changed[0].fields[0].0, "extra field 1");
+    }
+
+    #[test]
+    fn a_trailing_empty_extra_field_is_not_a_change() {
+        assert!(!cmp("id,v\n1,a,\n", "id,v\n1,a\n").any());
+    }
+
+    #[test]
+    fn epsilon_does_not_merge_neighbouring_large_integers() {
+        // Both of these round to the same f64.
+        let r = cmp_eps(
+            "id,n\n1,9007199254740993\n",
+            "id,n\n1,9007199254740992\n",
+            0.0,
+        );
+        assert_eq!(r.changed.len(), 1);
     }
 }

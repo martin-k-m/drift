@@ -4,7 +4,31 @@ mod csv;
 mod diff;
 mod json;
 
+use std::ffi::OsString;
+use std::io::{ErrorKind, Write};
+use std::path::Path;
 use std::process::ExitCode;
+
+/// Write to stdout without the panic `println!` raises when the reader has gone
+/// away, as under `| head`. The exit code still says whether the data moved.
+/// Any other failure, such as a full disk, is exit 2.
+fn emit(text: std::fmt::Arguments) {
+    if let Err(e) = std::io::stdout().write_fmt(text) {
+        if e.kind() != ErrorKind::BrokenPipe {
+            eprintln!("drift: cannot write output: {e}");
+            std::process::exit(2);
+        }
+    }
+}
+
+macro_rules! out {
+    () => {
+        emit(format_args!("\n"))
+    };
+    ($($arg:tt)*) => {
+        emit(format_args!("{}\n", format_args!($($arg)*)))
+    };
+}
 
 const USAGE: &str = "\
 drift: diff two tabular datasets
@@ -37,8 +61,8 @@ still compared exactly: a value that does not parse is never waved through.
 ";
 
 struct Args {
-    before: String,
-    after: String,
+    before: OsString,
+    after: OsString,
     keys: Vec<String>,
     ignore: Vec<String>,
     quiet: bool,
@@ -57,6 +81,7 @@ struct Args {
 /// character used, which would silently ignore the rest.
 fn parse_delimiter(raw: &str) -> Result<char, String> {
     match raw {
+        "\"" | "\n" | "\r" => Err(format!("--delimiter cannot be {raw:?}")),
         "tab" | "\\t" => Ok('\t'),
         _ => {
             let mut chars = raw.chars();
@@ -69,6 +94,13 @@ fn parse_delimiter(raw: &str) -> Result<char, String> {
             }
         }
     }
+}
+
+/// The value that follows an option, which has to be text.
+fn value(next: Option<OsString>, missing: &str) -> Result<String, String> {
+    next.ok_or(missing)?
+        .into_string()
+        .map_err(|v| format!("{v:?} is not valid UTF-8"))
 }
 
 fn parse_args() -> Result<Option<Args>, String> {
@@ -85,15 +117,17 @@ fn parse_args() -> Result<Option<Args>, String> {
     let mut summary = false;
     let mut delimiter = ',';
 
-    let mut it = std::env::args().skip(1);
-    while let Some(a) = it.next() {
-        match a.as_str() {
+    // `args_os`, because `args` panics on a file name that is not UTF-8.
+    let mut it = std::env::args_os().skip(1);
+    while let Some(raw_arg) = it.next() {
+        let a = raw_arg.to_string_lossy();
+        match a.as_ref() {
             "-h" | "--help" => {
-                print!("{USAGE}");
+                emit(format_args!("{USAGE}"));
                 return Ok(None);
             }
             "-V" | "--version" => {
-                println!("drift {}", env!("CARGO_PKG_VERSION"));
+                out!("drift {}", env!("CARGO_PKG_VERSION"));
                 return Ok(None);
             }
             "--quiet" => quiet = true,
@@ -101,19 +135,19 @@ fn parse_args() -> Result<Option<Args>, String> {
             "--json" => json = true,
             "--summary" => summary = true,
             "-d" | "--delimiter" => {
-                let raw = it.next().ok_or("--delimiter needs a character")?;
+                let raw = value(it.next(), "--delimiter needs a character")?;
                 delimiter = parse_delimiter(&raw)?;
             }
             "-k" | "--key" => {
-                let raw = it.next().ok_or("--key needs a column name")?;
+                let raw = value(it.next(), "--key needs a column name")?;
                 keys.extend(split_columns(&raw));
             }
             "-i" | "--ignore" => {
-                let raw = it.next().ok_or("--ignore needs a column name")?;
+                let raw = value(it.next(), "--ignore needs a column name")?;
                 ignore.extend(split_columns(&raw));
             }
             "-e" | "--epsilon" => {
-                let raw = it.next().ok_or("--epsilon needs a number")?;
+                let raw = value(it.next(), "--epsilon needs a number")?;
                 let v: f64 = raw
                     .parse()
                     .map_err(|_| format!("--epsilon wants a number, got {raw:?}"))?;
@@ -125,7 +159,7 @@ fn parse_args() -> Result<Option<Args>, String> {
             s if s.starts_with('-') && s.len() > 1 => {
                 return Err(format!("unknown option {s}"));
             }
-            s => positional.push(s.to_string()),
+            _ => positional.push(raw_arg.clone()),
         }
     }
 
@@ -164,9 +198,10 @@ fn parse_args() -> Result<Option<Args>, String> {
     }))
 }
 
-fn read(path: &str, delimiter: char) -> Result<csv::Table, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    csv::parse_with(&text, delimiter).map_err(|e| format!("{path}: {e}"))
+fn read(path: &OsString, delimiter: char) -> Result<csv::Table, String> {
+    let path = Path::new(path);
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    csv::parse_with(&text, delimiter).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Split a comma-separated column list, dropping blanks so `--key id,` and a
@@ -213,9 +248,9 @@ fn main() -> ExitCode {
         // script can read has said what they want, and silence is not it.
         // --summary narrows that report to the counts object.
         if args.summary {
-            print!("{}", json::summary(&report));
+            emit(format_args!("{}", json::summary(&report)));
         } else {
-            print!("{}", json::report(&report, &args.keys));
+            emit(format_args!("{}", json::report(&report, &args.keys)));
         }
     } else if !args.quiet {
         if args.summary {
@@ -263,12 +298,12 @@ impl Paint {
 /// narrower view of the same answer rather than a different one.
 fn print_summary(r: &diff::Report, color: bool) {
     let c = Paint(color);
-    println!(
+    out!(
         "columns · {} added · {} removed",
         r.added_columns.len(),
         r.removed_columns.len()
     );
-    println!(
+    out!(
         "rows · {} added · {} removed · {} changed · {} unchanged",
         r.added_rows.len(),
         r.removed_rows.len(),
@@ -278,7 +313,7 @@ fn print_summary(r: &diff::Report, color: bool) {
     if !r.duplicate_keys.is_empty() {
         // Never hidden, same as the full output: with a repeated key the
         // comparison used one row each, and the reader has to know.
-        println!(
+        out!(
             "{}",
             c.yellow(&format!(
                 "warning · {} duplicate key(s); comparison used one row each",
@@ -300,7 +335,7 @@ fn print(r: &diff::Report, color: bool) {
         // promises that is never hidden. Fall through to print it rather than
         // returning here; otherwise say there are no differences and stop.
         if r.duplicate_keys.is_empty() {
-            println!(
+            out!(
                 "{}",
                 c.dim(&format!(
                     "no differences · {} {}",
@@ -317,36 +352,36 @@ fn print(r: &diff::Report, color: bool) {
     }
 
     if !r.added_columns.is_empty() || !r.removed_columns.is_empty() || r.reordered {
-        println!("schema");
+        out!("schema");
         for col in &r.removed_columns {
-            println!("  {} column {col}", c.red("−"));
+            out!("  {} column {col}", c.red("−"));
         }
         for col in &r.added_columns {
-            println!("  {} column {col}", c.green("+"));
+            out!("  {} column {col}", c.green("+"));
         }
         if r.reordered {
-            println!("  {} columns reordered", c.yellow("~"));
+            out!("  {} columns reordered", c.yellow("~"));
         }
-        println!();
+        out!();
     }
 
     if !r.changed.is_empty() {
-        println!("changed · {}", r.changed.len());
+        out!("changed · {}", r.changed.len());
         for ch in r.changed.iter().take(SHOWN) {
-            println!("  {}", c.yellow(&diff::show_key(&ch.key)));
+            out!("  {}", c.yellow(&diff::show_key(&ch.key)));
             for (col, b, a) in &ch.fields {
-                println!("    {col}: {} → {}", c.red(b), c.green(a));
+                out!("    {col}: {} → {}", c.red(b), c.green(a));
             }
         }
         if r.changed.len() > SHOWN {
             // Never silently truncate: a diff that hides rows without saying so
             // reads as a complete answer and is not one.
-            println!(
+            out!(
                 "  {}",
                 c.dim(&format!("… and {} more", r.changed.len() - SHOWN))
             );
         }
-        println!();
+        out!();
     }
 
     for (label, keys, mark) in [
@@ -356,18 +391,18 @@ fn print(r: &diff::Report, color: bool) {
         if keys.is_empty() {
             continue;
         }
-        println!("{label} · {}", keys.len());
+        out!("{label} · {}", keys.len());
         for k in keys.iter().take(SHOWN) {
-            println!("  {mark} {}", diff::show_key(k));
+            out!("  {mark} {}", diff::show_key(k));
         }
         if keys.len() > SHOWN {
-            println!("  {}", c.dim(&format!("… and {} more", keys.len() - SHOWN)));
+            out!("  {}", c.dim(&format!("… and {} more", keys.len() - SHOWN)));
         }
-        println!();
+        out!();
     }
 
     if !r.duplicate_keys.is_empty() {
-        println!(
+        out!(
             "{}",
             c.yellow(&format!(
                 "warning · {} duplicate key(s); comparison used one row each",
@@ -375,12 +410,12 @@ fn print(r: &diff::Report, color: bool) {
             ))
         );
         for k in r.duplicate_keys.iter().take(SHOWN) {
-            println!("  {}", diff::show_key(k));
+            out!("  {}", diff::show_key(k));
         }
-        println!();
+        out!();
     }
 
-    println!(
+    out!(
         "{}",
         c.dim(&format!(
             "{} unchanged · {} changed · {} added · {} removed",

@@ -350,3 +350,81 @@ fn many_repeated_keys_do_not_take_quadratic_time() {
     let out = String::from_utf8_lossy(&out.stdout);
     assert!(out.contains("100000 duplicate key(s)"), "{out}");
 }
+
+#[test]
+fn a_reader_that_goes_away_is_not_a_crash() {
+    let s = Scratch::new();
+    let rows = |v: &str| {
+        let body: String = (0..20_000).map(|i| format!("{i},{v}\n")).collect();
+        format!("id,v\n{body}")
+    };
+    let a = s.write("a.csv", &rows("a"));
+    let b = s.write("b.csv", &rows("b"));
+    let mut child = Command::new(BIN)
+        .args([&a, &b, "--key", "id", "--json"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Close the read end first, as `| head` does.
+    drop(child.stdout.take());
+    let out = child.wait_with_output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_name_that_is_not_utf8_still_opens() {
+    use std::os::unix::ffi::OsStrExt;
+    let s = Scratch::new();
+    let path = s.dir.join(std::ffi::OsStr::from_bytes(b"f\xff.csv"));
+    fs::write(&path, "id\n1\n").unwrap();
+    let out = Command::new(BIN)
+        .arg(&path)
+        .arg(&path)
+        .args(["--key", "id"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn a_quote_or_line_break_is_not_a_delimiter() {
+    let s = Scratch::new();
+    let a = s.write("a.csv", "id,v\n1,a\n");
+    for d in ["\"", "\n", "\r"] {
+        let (code, _, err) = run(&[&a, &a, "--key", "id", "--delimiter", d]);
+        assert_eq!(code, 2, "{d:?} {err}");
+    }
+}
+
+#[test]
+fn epsilon_compares_whole_numbers_of_any_length() {
+    let s = Scratch::new();
+    // Past what an i128 holds, where each pair reads as one f64.
+    let long = "1234567890123456789012345678901234567890";
+    let mut next = long.to_string();
+    next.replace_range(long.len() - 1.., "2");
+    let mut last = long.to_string();
+    last.replace_range(long.len() - 1.., "1");
+    for (x, y, eps, want) in [
+        (last.clone(), next.clone(), "0", 1),
+        (last.clone(), next.clone(), "1", 0),
+        (format!("-{last}"), format!("-{next}"), "0", 1),
+        (last.clone(), format!("-{last}"), "1", 1),
+        (last.clone(), format!("+00{last}"), "0", 0),
+        (format!("1{}", "0".repeat(40)), "9".repeat(40), "0", 1),
+        (format!("1{}", "0".repeat(40)), "9".repeat(40), "1", 0),
+    ] {
+        let a = s.write("a.csv", &format!("id,v\n1,{x}\n"));
+        let b = s.write("b.csv", &format!("id,v\n1,{y}\n"));
+        let (code, out, err) = run(&[&a, &b, "--key", "id", "--epsilon", eps]);
+        assert_eq!(code, want, "{x} {y} {eps} {out} {err}");
+    }
+}
