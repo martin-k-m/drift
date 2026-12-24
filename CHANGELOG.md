@@ -9,6 +9,8 @@ downloadable artefact. 0.2.0 is the first release.
 
 ## Unreleased
 
+- With `--epsilon`, different integers past 2^53, such as long ids, could be
+  reported as unchanged. Whole numbers are now compared exactly.
 - Values past the last header column were never compared, so a change there was
   reported as no difference. They now show as `extra field 1`, `2` and so on.
 - Columns that share a name were all read from the first one, so a change in

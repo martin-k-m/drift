@@ -93,6 +93,11 @@ impl Tolerance {
         }
         match self {
             Tolerance::Exact => false,
+            // Integers are subtracted as integers. As f64, two ids past 2^53
+            // that differ can round to one number and read as unchanged.
+            Tolerance::Absolute(eps) if both_integers(a, b).is_some() => {
+                both_integers(a, b).is_some_and(|d| d as f64 <= eps)
+            }
             Tolerance::Absolute(eps) => match (a.trim().parse::<f64>(), b.trim().parse::<f64>()) {
                 // Only when *both* sides are numbers. A column holding "1" and
                 // "one" must not be quietly declared equal because one side
@@ -111,6 +116,13 @@ impl Tolerance {
             },
         }
     }
+}
+
+/// How far apart two values are, when both are whole numbers.
+fn both_integers(a: &str, b: &str) -> Option<u128> {
+    let x: i128 = a.trim().parse().ok()?;
+    let y: i128 = b.trim().parse().ok()?;
+    Some(x.abs_diff(y))
 }
 
 /// Resolve key column names to indices in one table, naming the file in the
@@ -723,5 +735,16 @@ a
     #[test]
     fn a_trailing_empty_extra_field_is_not_a_change() {
         assert!(!cmp("id,v\n1,a,\n", "id,v\n1,a\n").any());
+    }
+
+    #[test]
+    fn epsilon_does_not_merge_neighbouring_large_integers() {
+        // Both of these round to the same f64.
+        let r = cmp_eps(
+            "id,n\n1,9007199254740993\n",
+            "id,n\n1,9007199254740992\n",
+            0.0,
+        );
+        assert_eq!(r.changed.len(), 1);
     }
 }
