@@ -7,7 +7,7 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 0.1.0 was never tagged or released; it describes the work rather than a
 downloadable artefact. 0.2.0 is the first release.
 
-## Unreleased
+## 0.2.1
 
 ### Changed
 - Text output and error messages now spell out control characters in column
@@ -29,16 +29,14 @@ downloadable artefact. 0.2.0 is the first release.
   a quote or a line break, which gave nonsense.
 - `drift ... --json | head` panicked and exited 101 once the reader closed the
   pipe. It now exits with the usual code.
+- A failed write, such as to a full disk, panicked and exited 101. It now
+  prints the error and exits 2.
 - With `--epsilon`, different integers past 2^53, such as long ids, could be
   reported as unchanged. Whole numbers are now compared exactly.
 - Values past the last header column were never compared, so a change there was
   reported as no difference. They now show as `extra field 1`, `2` and so on.
 - Columns that share a name were all read from the first one, so a change in
   a later one was reported as no difference. They are now paired in order.
-
-## 0.2.1
-
-### Fixed
 - A blank line in the middle of a file was read as a row with an empty key, so
   it showed up in the diff as an added or removed row keyed by nothing. Blank
   lines are now skipped wherever they fall, as trailing ones already were. A
