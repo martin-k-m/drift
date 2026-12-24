@@ -212,6 +212,19 @@ pub fn compare(
                         fields.push((col.clone(), b.to_string(), a.to_string()));
                     }
                 }
+                // A row longer than its header still carries data, which an
+                // unquoted delimiter in a value produces. Compare what hangs
+                // over, position by position.
+                let bx = brow.get(before.header.len()..).unwrap_or(&[]);
+                let ax = arow.get(after.header.len()..).unwrap_or(&[]);
+                for i in 0..bx.len().max(ax.len()) {
+                    let b = before.field(bx, i);
+                    let a = after.field(ax, i);
+                    if !tol.same(b, a) {
+                        let name = format!("extra field {}", i + 1);
+                        fields.push((name, b.to_string(), a.to_string()));
+                    }
+                }
                 if fields.is_empty() {
                     unchanged += 1;
                 } else {
@@ -697,5 +710,18 @@ a
         let r = cmp("id,v,v\n1,a,b\n", "id,v\n1,a\n");
         assert_eq!(r.removed_columns, ["v"]);
         assert!(!r.reordered);
+    }
+
+    #[test]
+    fn a_value_past_the_header_is_still_compared() {
+        // An unquoted comma in a value makes exactly this.
+        let r = cmp("id,v\n1,hello, world\n", "id,v\n1,hello, there\n");
+        assert_eq!(r.changed.len(), 1);
+        assert_eq!(r.changed[0].fields[0].0, "extra field 1");
+    }
+
+    #[test]
+    fn a_trailing_empty_extra_field_is_not_a_change() {
+        assert!(!cmp("id,v\n1,a,\n", "id,v\n1,a\n").any());
     }
 }
