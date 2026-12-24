@@ -4,6 +4,10 @@
 Random pairs of files with many repeated keys go to both builds, once for each
 output mode. Use it to show that a change meant to alter only speed did that.
 
+One intended difference is allowed. Text output now spells out a line break in a
+cell as \\n, where older builds printed it raw. Before comparing text output, the
+old build's copy of the one such cell value used here is rewritten that way.
+
     python3 scripts/compare_builds.py --old path/to/old/drift --new target/release/drift
 """
 
@@ -66,6 +70,11 @@ def make_case(seed):
     return table(rng, columns, before), table(rng, columns, after), options
 
 
+def spell_out_line_break(text):
+    """The old build's text output as a build that escapes cells would print it."""
+    return text.replace(b"line\nbreak", b"line\\nbreak")
+
+
 def run_pair(old, new, folder, seed):
     before, after, options = make_case(seed)
     a, b = folder / f"{seed}-a.csv", folder / f"{seed}-b.csv"
@@ -76,7 +85,10 @@ def run_pair(old, new, folder, seed):
     for mode in MODES:
         for name, build in (("old", old), ("new", new)):
             done = subprocess.run([build, a, b, *options, *mode], capture_output=True, timeout=300)
-            results[name] = (done.returncode, done.stdout, done.stderr)
+            stdout = done.stdout
+            if name == "old" and "--json" not in mode:
+                stdout = spell_out_line_break(stdout)
+            results[name] = (done.returncode, stdout, done.stderr)
         if results["old"] != results["new"]:
             return seed, mode, 0, codes
         codes.add(results["new"][0])
