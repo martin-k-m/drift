@@ -9,6 +9,7 @@ downloadable artefact. 0.2.0 is the first release.
 
 ## Unreleased
 
+### Fixed
 - A file name that is not UTF-8 crashed the program. `--delimiter` now refuses
   a quote or a line break, which gave nonsense.
 - `drift ... --json | head` panicked and exited 101 once the reader closed the
@@ -19,6 +20,7 @@ downloadable artefact. 0.2.0 is the first release.
   reported as no difference. They now show as `extra field 1`, `2` and so on.
 - Columns that share a name were all read from the first one, so a change in
   a later one was reported as no difference. They are now paired in order.
+
 ## 0.2.1
 
 ### Fixed
