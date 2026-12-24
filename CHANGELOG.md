@@ -9,7 +9,22 @@ downloadable artefact. 0.2.0 is the first release.
 
 ## Unreleased
 
+### Changed
+- Text output and error messages now spell out control characters in column
+  names, keys, values and file names, such as `\n`, `\t` and `\u{1b}`. A cell
+  with a line break now prints on one line. Exit codes do not change.
+- `--json` writes DEL and the characters U+0080 to U+009F as `\u` escapes. It
+  decodes to the same strings.
+- `--epsilon` now compares decimals digit by digit, with no rounding. Some exit
+  codes change. A difference of exactly epsilon is now always unchanged, so
+  `0.1` and `0.4` at `0.3` now match. A difference a little over epsilon, which
+  rounding used to hide, is now reported.
+
 ### Fixed
+- With `--epsilon`, long decimals that differ by more than epsilon, such as
+  `12345678901234.5678` and `12345678901234.5679` at `0.000001`, were reported
+  as unchanged.
+- A cell could send escape codes to the terminal through the text output.
 - A file name that is not UTF-8 crashed the program. `--delimiter` now refuses
   a quote or a line break, which gave nonsense.
 - `drift ... --json | head` panicked and exited 101 once the reader closed the

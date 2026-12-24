@@ -78,39 +78,33 @@ fn index<'a>(t: &'a Table, keys: &[usize]) -> (HashMap<Key, &'a Vec<String>>, Ha
 }
 
 /// How two field values are judged equal.
-#[derive(Clone, Copy)]
 pub enum Tolerance {
     /// Byte equality. "1.0" and "1.00" are different.
     Exact,
-    /// Numeric where both sides parse as numbers, byte equality otherwise.
-    Absolute(f64),
+    /// Numeric where both sides are numbers, byte equality otherwise. Holds
+    /// epsilon as it was written, so it is not rounded either.
+    Absolute(String),
 }
 
 impl Tolerance {
-    fn same(self, a: &str, b: &str) -> bool {
+    fn same(&self, a: &str, b: &str) -> bool {
         if a == b {
             return true;
         }
         match self {
             Tolerance::Exact => false,
-            // Integers are subtracted as integers. As f64, two ids past 2^53
-            // that differ can round to one number and read as unchanged.
-            Tolerance::Absolute(eps) if both_integers(a, b).is_some() => {
-                both_integers(a, b).is_some_and(|d| d as f64 <= eps)
-            }
-            Tolerance::Absolute(eps) => match (a.trim().parse::<f64>(), b.trim().parse::<f64>()) {
-                // Only when *both* sides are numbers. A column holding "1" and
-                // "one" must not be quietly declared equal because one side
-                // failed to parse.
-                (Ok(x), Ok(y)) => {
-                    // NaN never equals anything, including itself, and a diff
-                    // that reported two NaNs as unchanged would be hiding the
-                    // fact that neither is a number any more.
-                    if x.is_nan() || y.is_nan() {
-                        false
-                    } else {
-                        (x - y).abs() <= eps
-                    }
+            // Only when *both* sides are numbers. A column holding "1" and
+            // "one" must not be quietly declared equal because one side
+            // failed to parse. NaN and infinity are not numbers here.
+            Tolerance::Absolute(eps) => match (
+                Decimal::parse(a.trim()),
+                Decimal::parse(b.trim()),
+                Decimal::parse(eps),
+            ) {
+                (Some(x), Some(y), Some(eps)) => {
+                    // |x - y| <= eps, asked once in each direction.
+                    sign_of_sum([(1, &x), (-1, &y), (-1, &eps)]) <= 0
+                        && sign_of_sum([(-1, &x), (1, &y), (-1, &eps)]) <= 0
                 }
                 _ => false,
             },
@@ -118,11 +112,114 @@ impl Tolerance {
     }
 }
 
-/// How far apart two values are, when both are whole numbers.
-fn both_integers(a: &str, b: &str) -> Option<u128> {
-    let x: i128 = a.trim().parse().ok()?;
-    let y: i128 = b.trim().parse().ok()?;
-    Some(x.abs_diff(y))
+/// A finite decimal number, read from its text so no digit is lost. As f64,
+/// two long values that differ can round to one number and read as unchanged.
+pub struct Decimal<'a> {
+    negative: bool,
+    /// From the first digit that is not zero. May hold the decimal point.
+    digits: &'a str,
+    /// The power of ten of that first digit.
+    top: i64,
+}
+
+impl<'a> Decimal<'a> {
+    pub fn parse(s: &'a str) -> Option<Self> {
+        let negative = s.starts_with('-');
+        let s = s.strip_prefix(['-', '+']).unwrap_or(s);
+        let (mantissa, exponent) = match s.split_once(['e', 'E']) {
+            Some((m, e)) => (m, Some(e)),
+            None => (s, None),
+        };
+        let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+        let all_digits = |p: &str| p.bytes().all(|c| c.is_ascii_digit());
+        if whole.len() + fraction.len() == 0 || !all_digits(whole) || !all_digits(fraction) {
+            return None;
+        }
+        if let Some(e) = exponent {
+            let e = e.strip_prefix(['-', '+']).unwrap_or(e);
+            if e.is_empty() || !all_digits(e) {
+                return None;
+            }
+        }
+        let digits = mantissa.trim_start_matches(['0', '.']);
+        if digits.is_empty() {
+            // Zero, whatever its exponent says.
+            return Some(Decimal {
+                negative,
+                digits,
+                top: 0,
+            });
+        }
+        let exponent: i64 = exponent.map_or(Some(0), |e| e.parse().ok())?;
+        // Far past any real value, and far enough from overflowing.
+        if exponent.unsigned_abs() > 1_000_000_000_000_000 {
+            return None;
+        }
+        let skipped = mantissa[..mantissa.len() - digits.len()]
+            .bytes()
+            .filter(|&c| c == b'0')
+            .count();
+        Some(Decimal {
+            negative,
+            digits,
+            top: whole.len() as i64 - 1 - skipped as i64 + exponent,
+        })
+    }
+}
+
+/// The sign of three decimals added together, each taken as is or negated.
+///
+/// Adds them a place at a time from the top. What is left below a place is
+/// less than one unit of it for each term, so a running total of three or more
+/// settles the sign. Gaps are jumped over, so the work follows the number of
+/// digits and not the size of an exponent.
+fn sign_of_sum(terms: [(i32, &Decimal); 3]) -> i32 {
+    let mut terms = terms.map(|(sign, d)| {
+        let sign = if d.negative { -sign } else { sign };
+        let digits = d.digits.bytes().filter(|&c| c != b'.').peekable();
+        (sign, d.top, digits)
+    });
+    let mut total = 0;
+    let mut place = 0;
+    loop {
+        if total == 0 {
+            let next = terms
+                .iter_mut()
+                .filter_map(|(_, top, digits)| digits.peek().map(|_| *top))
+                .max();
+            match next {
+                Some(p) => place = p,
+                None => return 0,
+            }
+        }
+        total *= 10;
+        for (sign, top, digits) in &mut terms {
+            if *top == place {
+                if let Some(c) = digits.next() {
+                    total += *sign * i32::from(c - b'0');
+                    *top -= 1;
+                }
+            }
+        }
+        if !(-2..=2).contains(&total) {
+            return total.signum();
+        }
+        place -= 1;
+    }
+}
+
+/// A string with its control characters spelled out, for a terminal. A cell
+/// printed raw could move the cursor, clear the screen or forge a line.
+pub fn printable(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c.is_control() {
+            out.extend(c.escape_default());
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Resolve key column names to indices in one table, naming the file in the
@@ -133,7 +230,7 @@ fn key_indices(t: &Table, keys: &[String], which: &str) -> Result<Vec<usize>, St
             t.column(k).ok_or_else(|| {
                 format!(
                     "no column {k:?} in the {which} file; it has {}",
-                    list(&t.header)
+                    printable(&list(&t.header))
                 )
             })
         })
@@ -312,7 +409,7 @@ mod tests {
             &parse(b).unwrap(),
             &["id".into()],
             &[],
-            Tolerance::Absolute(eps),
+            Tolerance::Absolute(eps.to_string()),
         )
         .unwrap()
     }
