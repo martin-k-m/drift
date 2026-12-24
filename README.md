@@ -1,30 +1,28 @@
 # drift
 
-**drift is a command line tool that compares two CSV files by key instead of by line, and tells you which columns, rows and fields changed.** A re-sorted export looks almost entirely changed to `diff`; drift matches rows on a key column, so a row that only moved is unchanged.
+**A command line tool that compares two CSV files by key instead of by line, and tells you which columns, rows and fields changed.** A row that only moved counts as unchanged.
 
 [![CI](https://github.com/martin-k-m/drift/actions/workflows/ci.yml/badge.svg)](https://github.com/martin-k-m/drift/actions/workflows/ci.yml)
 [![crates.io](https://img.shields.io/crates/v/drift-tabular.svg)](https://crates.io/crates/drift-tabular)
-
-**Measured:** with every key present twice and 200,000 rows per file, a fix cut the run from 58.08 s to 0.28 s with the same output (release builds on one laptop). The fix is in 0.2.1, not in 0.2.0. [Details](#speed-when-keys-repeat).
 
 <img src="docs/img/diff.png" width="560" alt="Terminal session: two CSV files with rows in a different order, and drift reporting one new column, two changed rows, one removed and one added">
 
 *Real output. The second file is re-sorted and has a new timestamp on every row. drift reports only what moved.*
 
-## Run it
+## Try it
 
 You need Rust 1.74 or newer.
 
 ```bash
 cargo install drift-tabular     # installs the `drift` command
+printf 'id,status\n1,pending\n' > before.csv
+printf 'id,status\n1,shipped\n' > after.csv
 drift before.csv after.csv --key id
 ```
 
-The crate is named `drift-tabular` because `drift` was taken. The command is still `drift`.
+The crate is named `drift-tabular` because `drift` was taken. The command is still `drift`. From a checkout of this repository, `cargo build --release` builds `target/release/drift` from `main`, which is version 0.2.1. crates.io still has 0.2.0.
 
-From a checkout of this repository, `cargo build --release` builds `target/release/drift`, with the speed fix.
-
-Claude Code helped build this project. drift is written in Rust with no dependencies.
+Built with Claude Code. drift is written in Rust with no dependencies.
 
 ## Options
 
