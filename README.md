@@ -1,28 +1,54 @@
 # drift
 
-**A command line tool that compares two CSV files by key instead of by line, and tells you which columns, rows and fields changed.** A row that only moved counts as unchanged.
+**A command line tool that compares two CSV files by key instead of by line, and tells you which columns, rows and fields changed.** A row that only moved counts as unchanged. Written in Rust with no dependencies. Built with Claude Code.
 
 [![CI](https://github.com/martin-k-m/drift/actions/workflows/ci.yml/badge.svg)](https://github.com/martin-k-m/drift/actions/workflows/ci.yml)
 [![crates.io](https://img.shields.io/crates/v/drift-tabular.svg)](https://crates.io/crates/drift-tabular)
 
-<img src="docs/img/diff.png" width="560" alt="Terminal session: two CSV files with rows in a different order, and drift reporting one new column, two changed rows, one removed and one added">
+**Tested by** unit tests, tests that run the built program, and a comparison with a second, simpler diff on 300 small random table pairs. [Details](#how-it-was-tested).
 
-*Real output. The second file is re-sorted and has a new timestamp on every row. drift reports only what moved.*
+**Limits:** both files are held in memory. A repeated key can hide a changed row without changing the exit code. [All limits](#limits).
 
-## Try it
+**Versions:** this page describes `main` (0.2.1, not released). [crates.io](https://crates.io/crates/drift-tabular) has only 0.2.0, which is older and can answer "no differences" when there are some. Build from source to get what is described here.
 
-You need Rust 1.74 or newer.
+## Two-minute demo
+
+You need git and Rust 1.74 or newer.
 
 ```bash
-cargo install drift-tabular     # installs the `drift` command
-printf 'id,status\n1,pending\n' > before.csv
-printf 'id,status\n1,shipped\n' > after.csv
-drift before.csv after.csv --key id
+git clone https://github.com/martin-k-m/drift && cd drift
+cargo build --release
+
+printf 'id,status,total\n1001,shipped,10.00\n1002,pending,5.00\n1041,pending,7.50\n' > before.csv
+printf 'id,status,total\n1041,shipped,7.50\n1001,shipped,10.00\n1090,pending,3.00\n' > after.csv
+./target/release/drift before.csv after.csv --key id; echo "exit $?"
+
+printf 'id,status\n7,paid\n7,paid\n' > a.csv
+printf 'id,status\n7,refunded\n7,paid\n' > b.csv
+./target/release/drift a.csv b.csv --key id; echo "exit $?"
+
+cargo test --all
 ```
 
-The crate is named `drift-tabular` because `drift` was taken. The command is still `drift`. From a checkout of this repository, `cargo build --release` builds `target/release/drift` from `main`, which is version 0.2.1. crates.io still has 0.2.0.
+What to look for:
 
-Built with Claude Code. drift is written in Rust with no dependencies.
+1. **First run.** Row `1001` moved and is not reported. `1041` shows `status: pending → shipped`. `1002` is removed, `1090` is added. Exit `1`.
+2. **Second run, a limit on purpose.** A `refunded` row is gone, yet it prints `0 changed` and exit `0`. Only the duplicate key warning tells you. drift compares the last row of each key.
+3. **Tests.** All pass.
+
+From clone to the last test took about 10 seconds on 25 December 2026 (Intel Core Ultra 9 285H laptop, Ubuntu in WSL2, Rust 1.100.1, toolchain already installed).
+
+<img src="docs/img/diff.png" width="560" alt="Terminal session: two CSV files with rows in a different order, and drift reporting one new column, two changed rows, one removed and one added">
+
+*Output from `main`. The second file is re-sorted and has a new timestamp on every row.*
+
+## Install the published version
+
+```bash
+cargo install drift-tabular     # 0.2.0, installs the `drift` command
+```
+
+The crate is named `drift-tabular` because `drift` was taken.
 
 ## Options
 
@@ -34,10 +60,10 @@ Built with Claude Code. drift is written in Rust with no dependencies.
 | `-d`, `--delimiter <c>` | Field separator: one character, or the word `tab`. Default is a comma |
 | `--summary` | Print only the counts |
 | `--json` | Write the report as JSON |
-| `--quiet` | Print nothing. Use the exit code |
+| `--quiet` | Print nothing. Use the exit code. `--json` still prints |
 | `--no-color` | Plain output. Setting `NO_COLOR` does the same |
 
-Exit codes: `0` identical, `1` differences found, `2` could not run.
+Exit codes: `0` no differences found, `1` differences found, `2` could not run.
 
 ```bash
 drift yesterday.csv today.csv --key id --quiet || echo "data changed or could not be read"
@@ -106,8 +132,8 @@ flowchart LR
 - **Ignored columns are never compared.** Naming a column as both a key and ignored is an error.
 - **`--epsilon` only applies where both values are numbers.** Text is compared exactly.
 - **Output is sorted,** so two runs over the same input are identical and the result can be saved as a fixture.
-- **Long lists are cut at 20 entries,** and the output still says how many there are.
-- **The CSV reader is written by hand,** about a hundred lines of code. It handles quoted fields, doubled quotes, commas and newlines inside quotes, `\r\n` and `\n`, short and long rows (values past the header are compared too), columns that share a name, a leading byte order mark and a missing final newline.
+- **Long lists in the text output are cut at 20 entries,** and it still says how many there are. JSON is not cut.
+- **The CSV reader is written by hand,** under 100 lines of code, not counting comments and tests. It handles quoted fields, doubled quotes, commas and newlines inside quotes, `\r\n` and `\n`, short and long rows (values past the header are compared too), columns that share a name, a leading byte order mark and a missing final newline.
 
 The hard part is deciding what counts as the same row. The key rules above are the answer to that.
 
@@ -116,30 +142,30 @@ The hard part is deciding what counts as the same row. The key rules above are t
 | What | Result |
 |---|---|
 | Unit tests: diff logic, CSV reader, JSON writer | 74 pass |
-| Tests that run the built binary and check output and exit codes | 34 pass |
+| Tests that run the built binary and check output and exit codes | 38 pass (one runs on Linux only) |
 | Comparison with a second diff, on 300 random pairs of tables from a fixed seed | Counts match on every pair |
 | Platforms | CI runs the tests on Linux, Windows and macOS, and again on Rust 1.74, the minimum version |
 
-The second diff (`tests/oracle.rs`) is deliberately simple and shares no code with drift, so agreement means two implementations reached the same answer. The counts above were run on Linux with `cargo test --all`. CI also runs `cargo fmt --check` and `clippy` with warnings as errors.
+The counts are from `cargo test --all` on Linux, 25 December 2026. CI also runs `cargo fmt --check` and `clippy` with warnings as errors.
 
-```bash
-cargo test --all
-```
+The second diff (`tests/oracle.rs`) shares no code with drift. It is narrow: at most 8 rows per table, unique keys, no quoted fields, and it compares counts, not which rows or values. Real bugs that it could not see were fixed after it was written. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Speed when keys repeat
 
 A file where many keys repeat used to take time growing with the square of its size. drift kept the repeated keys in a list and searched the whole list for every repeat. It now keeps them in a set.
 
-![Line chart: before the fix the time climbs to 58 seconds at 200,000 rows, after the fix it stays under 0.3 seconds](docs/img/scaling.svg)
+![Line chart: before the fix the time climbs to 114 seconds at 200,000 rows, after the fix it stays under half a second](docs/img/scaling.svg)
 
-Both files hold every key twice. Release builds on one laptop. "Before" is commit `73a8588`.
+Both files hold every key twice. Release builds, measured 25 December 2026 on the laptop above. "Before" is commit `73a8588`.
 
 | Rows in each file | 25,000 | 50,000 | 100,000 | 200,000 |
 |---|---|---|---|---|
-| Before | 0.38 s | 1.61 s | 8.90 s | 58.08 s |
-| After | 0.02 s | 0.05 s | 0.12 s | 0.28 s |
+| Before | 0.48 s | 2.35 s | 16.62 s | 113.83 s |
+| After (`main`) | 0.03 s | 0.10 s | 0.27 s | 0.44 s |
 
-The output did not change. 20,000 random pairs of files, each in five output modes, gave the same bytes and exit codes from both builds. 18,331 of the pairs had repeated keys.
+The times vary a lot between runs. Three runs at 200,000 rows (one about 23 December, two on 25 December) gave 58 to 114 s before and 0.28 to 0.44 s after. Trust the shape, not the digits.
+
+The same day, 20,000 random pairs of files, each in five output modes, gave matching output and exit codes from the old build and `main`. 18,293 of the pairs had repeated keys. The script allows for one later change in how text output spells a line break inside a value.
 
 ```bash
 git worktree add ../before 73a8588 && cargo build --release --manifest-path ../before/Cargo.toml
@@ -148,7 +174,7 @@ python3 scripts/compare_builds.py --old ../before/target/release/drift --new tar
 python3 scripts/scaling.py --old ../before/target/release/drift --new target/release/drift
 ```
 
-[EXPLAIN.md](EXPLAIN.md) goes through the change in plain words. Claude Code helped build it.
+[EXPLAIN.md](EXPLAIN.md) goes through the change in plain words.
 
 ## Limits
 
@@ -158,16 +184,8 @@ python3 scripts/scaling.py --old ../before/target/release/drift --new target/rel
 - Colour codes are written even when the output is piped or redirected. Use `--no-color` or `NO_COLOR`.
 - The CSV reader does not handle comments or detect encodings.
 - It compares rows and fields of delimited text. It does not read nested data or other file formats.
-- Version 0.2.0 reads a blank line in the middle of a file as a row with an empty key. 0.2.1 skips it. See [CHANGELOG.md](CHANGELOG.md).
-
-## Related
-
-Four small tools that each do one thing to a table of data:
-
-- [csvpeek](https://github.com/martin-k-m/csvpeek) profiles a file: column types, null counts, statistics.
-- [sift](https://github.com/martin-k-m/sift) queries one: filter, sort, aggregate. Filtering streams row by row.
-- **drift** compares two of them. It is the one written in Rust.
-- [quarry](https://github.com/martin-k-m/quarry) is a hand-written SQL parser and executor, meant to be read.
+- `--key` and `--ignore` split on commas, so a column with a comma in its name cannot be named.
+- The published 0.2.0 does not have the fixes on `main`. For example it exits `0` when only a value past the last header column changed, when only the second of two same-named columns changed, or, with `--epsilon 0`, when `9007199254740993` became `9007199254740992`. See [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

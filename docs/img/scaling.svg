@@ -5,36 +5,36 @@
 <path d="M90 450.0H810" stroke="#d7dee9"/>
 <text x="78" y="456.0" text-anchor="end" fill="#53617a">0</text>
 <path d="M90 378.0H810" stroke="#d7dee9"/>
-<text x="78" y="384.0" text-anchor="end" fill="#53617a">20</text>
+<text x="78" y="384.0" text-anchor="end" fill="#53617a">40</text>
 <path d="M90 306.0H810" stroke="#d7dee9"/>
-<text x="78" y="312.0" text-anchor="end" fill="#53617a">40</text>
+<text x="78" y="312.0" text-anchor="end" fill="#53617a">80</text>
 <path d="M90 234.0H810" stroke="#d7dee9"/>
-<text x="78" y="240.0" text-anchor="end" fill="#53617a">60</text>
+<text x="78" y="240.0" text-anchor="end" fill="#53617a">120</text>
 <path d="M90 162.0H810" stroke="#d7dee9"/>
-<text x="78" y="168.0" text-anchor="end" fill="#53617a">80</text>
+<text x="78" y="168.0" text-anchor="end" fill="#53617a">160</text>
 <path d="M90 90.0H810" stroke="#d7dee9"/>
-<text x="78" y="96.0" text-anchor="end" fill="#53617a">100</text>
+<text x="78" y="96.0" text-anchor="end" fill="#53617a">200</text>
 <text x="180.0" y="478" text-anchor="middle" fill="#53617a">25,000</text>
 <text x="270.0" y="478" text-anchor="middle" fill="#53617a">50,000</text>
 <text x="450.0" y="478" text-anchor="middle" fill="#53617a">100,000</text>
 <text x="810.0" y="478" text-anchor="middle" fill="#53617a">200,000</text>
 <text x="450.0" y="506" text-anchor="middle" fill="#53617a">rows</text>
-<polyline points="180.0,448.6 270.0,444.2 450.0,418.0 810.0,240.9" fill="none" stroke="#ab1a39" stroke-width="3"/>
-<circle cx="180.0" cy="448.6" r="5" fill="#ab1a39"/>
-<circle cx="270.0" cy="444.2" r="5" fill="#ab1a39"/>
-<circle cx="450.0" cy="418.0" r="5" fill="#ab1a39"/>
-<text x="450.0" y="406.0" text-anchor="middle" fill="#ab1a39">8.90</text>
-<circle cx="810.0" cy="240.9" r="5" fill="#ab1a39"/>
-<text x="810.0" y="228.9" text-anchor="middle" fill="#ab1a39">58.08</text>
-<text x="826.0" y="246.9" fill="#ab1a39" font-weight="700">before the fix</text>
-<polyline points="180.0,449.9 270.0,449.8 450.0,449.6 810.0,449.0" fill="none" stroke="#2b47d6" stroke-width="3"/>
+<polyline points="180.0,449.1 270.0,445.8 450.0,420.1 810.0,245.1" fill="none" stroke="#ab1a39" stroke-width="3"/>
+<circle cx="180.0" cy="449.1" r="5" fill="#ab1a39"/>
+<circle cx="270.0" cy="445.8" r="5" fill="#ab1a39"/>
+<circle cx="450.0" cy="420.1" r="5" fill="#ab1a39"/>
+<text x="450.0" y="408.1" text-anchor="middle" fill="#ab1a39">16.62</text>
+<circle cx="810.0" cy="245.1" r="5" fill="#ab1a39"/>
+<text x="810.0" y="233.1" text-anchor="middle" fill="#ab1a39">113.83</text>
+<text x="826.0" y="251.1" fill="#ab1a39" font-weight="700">before the fix</text>
+<polyline points="180.0,449.9 270.0,449.8 450.0,449.5 810.0,449.2" fill="none" stroke="#2b47d6" stroke-width="3"/>
 <circle cx="180.0" cy="449.9" r="5" fill="#2b47d6"/>
-<text x="180.0" y="437.9" text-anchor="middle" fill="#2b47d6">0.02</text>
+<text x="180.0" y="437.9" text-anchor="middle" fill="#2b47d6">0.03</text>
 <circle cx="270.0" cy="449.8" r="5" fill="#2b47d6"/>
-<text x="270.0" y="437.8" text-anchor="middle" fill="#2b47d6">0.05</text>
-<circle cx="450.0" cy="449.6" r="5" fill="#2b47d6"/>
-<text x="450.0" y="437.6" text-anchor="middle" fill="#2b47d6">0.12</text>
-<circle cx="810.0" cy="449.0" r="5" fill="#2b47d6"/>
-<text x="810.0" y="437.0" text-anchor="middle" fill="#2b47d6">0.28</text>
-<text x="826.0" y="455.0" fill="#2b47d6" font-weight="700">after the fix</text>
+<text x="270.0" y="437.8" text-anchor="middle" fill="#2b47d6">0.10</text>
+<circle cx="450.0" cy="449.5" r="5" fill="#2b47d6"/>
+<text x="450.0" y="437.5" text-anchor="middle" fill="#2b47d6">0.27</text>
+<circle cx="810.0" cy="449.2" r="5" fill="#2b47d6"/>
+<text x="810.0" y="437.2" text-anchor="middle" fill="#2b47d6">0.44</text>
+<text x="826.0" y="455.2" fill="#2b47d6" font-weight="700">after the fix</text>
 </svg>
