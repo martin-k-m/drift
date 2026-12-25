@@ -36,7 +36,7 @@ What to look for:
 2. **Second run, a limit on purpose.** A `refunded` row is gone, yet it prints `0 changed` and exit `0`. Only the duplicate key warning tells you. drift compares the last row of each key.
 3. **Tests.** All pass.
 
-From clone to the last test took 8 seconds on 25 December 2026 (Intel Core Ultra 9 285H laptop, Ubuntu in WSL2, Rust 1.100.1, toolchain already installed).
+From clone to the last test took under 10 seconds on 25 December 2026 (Intel Core Ultra 9 285H laptop, Ubuntu in WSL2, Rust 1.100.1, toolchain already installed).
 
 <img src="docs/img/diff.png" width="560" alt="Terminal session: two CSV files with rows in a different order, and drift reporting one new column, two changed rows, one removed and one added">
 
