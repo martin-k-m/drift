@@ -7,6 +7,13 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 0.1.0 was never tagged or released; it describes the work rather than a
 downloadable artefact. 0.2.0 is the first release.
 
+## Unreleased
+
+### Added
+- `--no-quoting` treats the quote character as an ordinary character, for raw
+  TSV exports. The default is unchanged. The error for a badly quoted field now
+  names the option.
+
 ## 0.2.1
 
 ### Changed
