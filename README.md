@@ -9,7 +9,7 @@
 
 **Limits:** both files are held in memory. A repeated key can hide a changed row without changing the exit code. [All limits](#limits).
 
-**Versions:** this page describes `main` (0.2.1, not released). [crates.io](https://crates.io/crates/drift-tabular) has only 0.2.0, which is older and can answer "no differences" when there are some. Build from source to get what is described here.
+**Versions:** this page describes `main` (0.3.0, not released). [crates.io](https://crates.io/crates/drift-tabular) has only 0.2.0, which is older and can answer "no differences" when there are some. Build from source to get what is described here.
 
 ## Two-minute demo
 
