@@ -358,16 +358,23 @@ fn print(r: &diff::Report, color: bool) {
     // Typed backslashes are doubled in every key, or every column name, when two
     // of those listed would otherwise look the same. One rule per list, so that
     // a doubled name cannot then match a third one.
-    let double_keys = diff::print_alike(
-        r.changed
-            .iter()
-            .take(SHOWN)
-            .map(|ch| &ch.key)
-            .chain(r.removed_rows.iter().take(SHOWN))
-            .chain(r.added_rows.iter().take(SHOWN))
-            .chain(r.duplicate_keys.iter().take(SHOWN))
-            .map(|k| diff::show_key(k)),
-    );
+    let listed: Vec<&Vec<String>> = r
+        .changed
+        .iter()
+        .take(SHOWN)
+        .map(|ch| &ch.key)
+        .chain(r.removed_rows.iter().take(SHOWN))
+        .chain(r.added_rows.iter().take(SHOWN))
+        .chain(r.duplicate_keys.iter().take(SHOWN))
+        .collect();
+    let double_keys = diff::print_alike(listed.iter().map(|k| diff::show_key(k)));
+    // Keys of several columns can also match because a value holds the " · "
+    // that joins them. Then every part is quoted.
+    let mut seen = std::collections::HashMap::new();
+    let quote_keys = listed.iter().any(|&k| {
+        let shown = diff::shown_name(&diff::show_key(k), double_keys);
+        seen.insert(shown, k).is_some_and(|other| other != k)
+    });
     let double_cols = diff::print_alike(
         r.removed_columns
             .iter()
@@ -380,7 +387,13 @@ fn print(r: &diff::Report, color: bool) {
             )
             .cloned(),
     );
-    let shown_key = |k: &[String]| diff::shown_name(&diff::show_key(k), double_keys);
+    let shown_key = |k: &[String]| {
+        if quote_keys {
+            diff::quoted_key(k)
+        } else {
+            diff::shown_name(&diff::show_key(k), double_keys)
+        }
+    };
     let shown_col = |s: &str| diff::shown_name(s, double_cols);
 
     if !r.added_columns.is_empty() || !r.removed_columns.is_empty() || r.reordered {

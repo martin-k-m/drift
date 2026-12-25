@@ -28,6 +28,9 @@ downloadable artefact. 0.2.0 is the first release.
 - In text output, two different keys, or two different column names, could
   print as the same text for the same reason. When two of those listed would,
   typed backslashes are doubled in all the keys, or all the column names.
+- With several key columns, two different keys could print as the same text
+  when a value held ` · `. When two of those listed would, each part of every
+  key is printed in quotes.
 - With `--epsilon`, long decimals that differ by more than epsilon, such as
   `12345678901234.5678` and `12345678901234.5679` at `0.000001`, were reported
   as unchanged.

@@ -579,3 +579,29 @@ fn keys_and_columns_that_would_print_alike_are_told_apart() {
     assert!(plain.contains("\u{2212} c\\d\n"), "{plain}");
     assert!(plain.contains("+ c\\e\n"), "{plain}");
 }
+
+#[test]
+fn composite_keys_that_would_print_alike_are_quoted() {
+    let s = Scratch::new();
+    let out = |a: &str, b: &str| {
+        let a = s.write("a.csv", a);
+        let b = s.write("b.csv", b);
+        let done = Command::new(BIN)
+            .args([&a, &b, "--key", "x,y", "--no-color"])
+            .output()
+            .unwrap();
+        String::from_utf8(done.stdout).unwrap()
+    };
+
+    let alike = out("x,y,v\na \u{b7} b,c,1\n", "x,y,v\na,b \u{b7} c,1\n");
+    assert!(
+        alike.contains("\u{2212} \"a \u{b7} b\" \u{b7} \"c\"\n"),
+        "{alike}"
+    );
+    assert!(alike.contains("+ \"a\" \u{b7} \"b \u{b7} c\"\n"), "{alike}");
+
+    // Nothing to tell apart, so no quotes.
+    let plain = out("x,y,v\na \u{b7} b,c,1\n", "x,y,v\nd,e,1\n");
+    assert!(plain.contains("\u{2212} a \u{b7} b \u{b7} c\n"), "{plain}");
+    assert!(plain.contains("+ d \u{b7} e\n"), "{plain}");
+}

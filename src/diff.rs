@@ -56,6 +56,19 @@ pub fn show_key(k: &[String]) -> String {
     k.join(" · ")
 }
 
+/// A key with each part in quotes, so that where one part ends and the next
+/// begins cannot be mistaken. Backslashes and quotes inside a part are escaped.
+pub fn quoted_key(k: &[String]) -> String {
+    let parts: Vec<String> = k
+        .iter()
+        .map(|p| {
+            let escaped = p.replace('\\', "\\\\").replace('"', "\\\"");
+            format!("\"{}\"", printable(&escaped))
+        })
+        .collect();
+    show_key(&parts)
+}
+
 /// Index a table by its key columns, remembering keys that appear twice.
 ///
 /// Duplicates are reported rather than silently resolved: with a repeated key
