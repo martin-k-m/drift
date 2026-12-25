@@ -307,6 +307,10 @@ fn print_summary(r: &diff::Report, color: bool) {
         r.added_columns.len(),
         r.removed_columns.len()
     );
+    // Order alone makes the exit code 1, so the counts must not look clean.
+    if r.reordered {
+        out!("columns reordered");
+    }
     out!(
         "rows · {} added · {} removed · {} changed · {} unchanged",
         r.added_rows.len(),

@@ -51,6 +51,8 @@ downloadable artefact. 0.2.0 is the first release.
   it showed up in the diff as an added or removed row keyed by nothing. Blank
   lines are now skipped wherever they fall, as trailing ones already were. A
   line holding only `""` is still a row with one empty value.
+- `--summary` did not say that columns were reordered, so it could show all
+  zero counts and still exit 1. It now prints `columns reordered`.
 - "1 rows match" now reads "1 row matches".
 - Files where many keys repeat took time growing with the square of the number
   of repeated keys, so 200,000 rows could run for minutes. The repeated keys are

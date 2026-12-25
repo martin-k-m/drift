@@ -288,6 +288,16 @@ fn summary_reports_duplicate_key_counts() {
 }
 
 #[test]
+fn summary_says_when_columns_were_reordered() {
+    let s = Scratch::new();
+    let a = s.write("a.csv", "id,a,b\n1,x,y\n");
+    let b = s.write("b.csv", "id,b,a\n1,y,x\n");
+    let (code, out, _) = run(&[&a, &b, "--key", "id", "--summary"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("columns reordered"), "{out}");
+}
+
+#[test]
 fn summary_json_emits_just_the_counts_object() {
     let s = Scratch::new();
     let a = s.write("a.csv", "id,v\n1,a\n2,b\n");
