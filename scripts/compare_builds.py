@@ -6,9 +6,9 @@ output mode. Use it to show that a change meant to alter only speed did that.
 
 Two intended differences are allowed, both in text output only. It spells out a
 line break in a cell as \\n, where older builds printed it raw, so the old build's
-copy of the one such cell value used here is rewritten that way. And a change
-between a line break and a typed \\n doubles the typed backslash, where older
-builds printed both sides alike, so that one line of the new output is undone.
+copy of the one such cell value used here is rewritten that way. And where a line
+break and a typed \\n would print alike, the typed backslash is doubled, so the
+doubling is undone before comparing.
 
     python3 scripts/compare_builds.py --old path/to/old/drift --new target/release/drift
 """
@@ -78,11 +78,9 @@ def spell_out_line_break(text):
 
 
 def undo_doubled_backslash(text):
-    """A change between a line break and a typed \\n, as older builds printed it."""
-    same = "line\\nbreak → line\\nbreak\n"
-    for pair in ("line\\nbreak → line\\\\nbreak\n", "line\\\\nbreak → line\\nbreak\n"):
-        text = text.replace(pair.encode(), same.encode())
-    return text
+    """Where a line break and a typed \\n would print alike, the typed backslash is
+    doubled, in cells, keys and column names. Older builds printed it as it was."""
+    return text.replace(b"line\\\\nbreak", b"line\\nbreak")
 
 
 def run_pair(old, new, folder, seed):
@@ -98,7 +96,7 @@ def run_pair(old, new, folder, seed):
             stdout = done.stdout
             if name == "old" and "--json" not in mode:
                 stdout = spell_out_line_break(stdout)
-            if name == "new" and "--json" not in mode:
+            if "--json" not in mode:
                 stdout = undo_doubled_backslash(stdout)
             results[name] = (done.returncode, stdout, done.stderr)
         if results["old"] != results["new"]:

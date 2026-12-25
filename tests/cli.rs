@@ -539,3 +539,43 @@ fn a_line_break_and_a_literal_backslash_n_print_differently() {
     // Nothing to tell apart, so a backslash is printed as it is.
     assert!(out.contains("v: c\\d → c\\e\n"), "{out}");
 }
+
+#[test]
+fn keys_and_columns_that_would_print_alike_are_told_apart() {
+    let s = Scratch::new();
+    let out = |a: &str, b: &str| {
+        let a = s.write("a.csv", a);
+        let b = s.write("b.csv", b);
+        let done = Command::new(BIN)
+            .args([&a, &b, "--key", "id", "--no-color"])
+            .output()
+            .unwrap();
+        String::from_utf8(done.stdout).unwrap()
+    };
+
+    // One key removed and another added, apart only by a typed \n.
+    let keys = out("id,v\n\"a\nb\",1\n", "id,v\na\\nb,1\n");
+    assert!(keys.contains("\u{2212} a\\nb\n"), "{keys}");
+    assert!(keys.contains("+ a\\\\nb\n"), "{keys}");
+
+    // The same for column names.
+    let cols = out("id,\"a\nb\"\n1,x\n", "id,a\\nb\n1,x\n");
+    assert!(cols.contains("\u{2212} column a\\nb\n"), "{cols}");
+    assert!(cols.contains("+ column a\\\\nb\n"), "{cols}");
+
+    // And in the error that lists the columns there are.
+    let a = s.write("a.csv", "id,\"a\nb\",a\\nb\n1,x,y\n");
+    let (code, _, err) = run(&[&a, &a, "--key", "nope"]);
+    assert_eq!(code, 2);
+    assert!(err.contains("it has id, a\\nb, a\\\\nb"), "{err}");
+
+    // A third key that looks like the doubled form stays different from it.
+    let three = out("id,v\n\"a\nb\",1\n", "id,v\na\\nb,1\na\\\\nb,1\n");
+    assert!(three.contains("+ a\\\\nb\n"), "{three}");
+    assert!(three.contains("+ a\\\\\\\\nb\n"), "{three}");
+
+    // Nothing to tell apart, so a backslash is printed as it is.
+    let plain = out("id,v\nc\\d,1\n", "id,v\nc\\e,1\n");
+    assert!(plain.contains("\u{2212} c\\d\n"), "{plain}");
+    assert!(plain.contains("+ c\\e\n"), "{plain}");
+}

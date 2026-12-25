@@ -327,11 +327,6 @@ fn print_summary(r: &diff::Report, color: bool) {
     }
 }
 
-/// A key as it goes to the terminal.
-fn shown_key(k: &[String]) -> String {
-    diff::printable(&diff::show_key(k))
-}
-
 /// How many individual rows to name before summarising the rest.
 const SHOWN: usize = 20;
 
@@ -360,13 +355,41 @@ fn print(r: &diff::Report, color: bool) {
         }
     }
 
+    // Typed backslashes are doubled in every key, or every column name, when two
+    // of those listed would otherwise look the same. One rule per list, so that
+    // a doubled name cannot then match a third one.
+    let double_keys = diff::print_alike(
+        r.changed
+            .iter()
+            .take(SHOWN)
+            .map(|ch| &ch.key)
+            .chain(r.removed_rows.iter().take(SHOWN))
+            .chain(r.added_rows.iter().take(SHOWN))
+            .chain(r.duplicate_keys.iter().take(SHOWN))
+            .map(|k| diff::show_key(k)),
+    );
+    let double_cols = diff::print_alike(
+        r.removed_columns
+            .iter()
+            .chain(&r.added_columns)
+            .chain(
+                r.changed
+                    .iter()
+                    .take(SHOWN)
+                    .flat_map(|ch| ch.fields.iter().map(|f| &f.0)),
+            )
+            .cloned(),
+    );
+    let shown_key = |k: &[String]| diff::shown_name(&diff::show_key(k), double_keys);
+    let shown_col = |s: &str| diff::shown_name(s, double_cols);
+
     if !r.added_columns.is_empty() || !r.removed_columns.is_empty() || r.reordered {
         out!("schema");
         for col in &r.removed_columns {
-            out!("  {} column {}", c.red("−"), diff::printable(col));
+            out!("  {} column {}", c.red("−"), shown_col(col));
         }
         for col in &r.added_columns {
-            out!("  {} column {}", c.green("+"), diff::printable(col));
+            out!("  {} column {}", c.green("+"), shown_col(col));
         }
         if r.reordered {
             out!("  {} columns reordered", c.yellow("~"));
@@ -388,7 +411,7 @@ fn print(r: &diff::Report, color: bool) {
                 }
                 out!(
                     "    {}: {} → {}",
-                    diff::printable(col),
+                    shown_col(col),
                     c.red(&before),
                     c.green(&after)
                 );
