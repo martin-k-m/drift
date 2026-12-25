@@ -523,3 +523,19 @@ fn epsilon_compares_whole_numbers_of_any_length() {
         assert_eq!(code, want, "{x} {y} {eps} {out} {err}");
     }
 }
+
+#[test]
+fn a_line_break_and_a_literal_backslash_n_print_differently() {
+    let s = Scratch::new();
+    let a = s.write("a.csv", "id,v,w\n1,\"a\nb\",a\\tb\n2,c\\d,x\n");
+    let b = s.write("b.csv", "id,v,w\n1,a\\nb,\"a\tb\"\n2,c\\e,x\n");
+    let done = Command::new(BIN)
+        .args([&a, &b, "--key", "id", "--no-color"])
+        .output()
+        .unwrap();
+    let out = String::from_utf8(done.stdout).unwrap();
+    assert!(out.contains("v: a\\nb → a\\\\nb\n"), "{out}");
+    assert!(out.contains("w: a\\\\tb → a\\tb\n"), "{out}");
+    // Nothing to tell apart, so a backslash is printed as it is.
+    assert!(out.contains("v: c\\d → c\\e\n"), "{out}");
+}

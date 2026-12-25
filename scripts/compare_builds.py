@@ -4,9 +4,11 @@
 Random pairs of files with many repeated keys go to both builds, once for each
 output mode. Use it to show that a change meant to alter only speed did that.
 
-One intended difference is allowed. Text output now spells out a line break in a
-cell as \\n, where older builds printed it raw. Before comparing text output, the
-old build's copy of the one such cell value used here is rewritten that way.
+Two intended differences are allowed, both in text output only. It spells out a
+line break in a cell as \\n, where older builds printed it raw, so the old build's
+copy of the one such cell value used here is rewritten that way. And a change
+between a line break and a typed \\n doubles the typed backslash, where older
+builds printed both sides alike, so that one line of the new output is undone.
 
     python3 scripts/compare_builds.py --old path/to/old/drift --new target/release/drift
 """
@@ -20,7 +22,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 MODES = [["--no-color"], ["--json"], ["--summary", "--no-color"], ["--json", "--summary"], ["--quiet"]]
-VALUES = ["", "a", "b", "1", "1.0", "2.5", "NaN", " x ", "x,y", 'say "hi"', "line\nbreak", "é", "漢字", "a · b"]
+VALUES = ["", "a", "b", "1", "1.0", "2.5", "NaN", " x ", "x,y", 'say "hi"', "line\nbreak", "line\\nbreak", "é", "漢字", "a · b"]
 
 
 def field(value):
@@ -75,6 +77,14 @@ def spell_out_line_break(text):
     return text.replace(b"line\nbreak", b"line\\nbreak")
 
 
+def undo_doubled_backslash(text):
+    """A change between a line break and a typed \\n, as older builds printed it."""
+    same = "line\\nbreak → line\\nbreak\n"
+    for pair in ("line\\nbreak → line\\\\nbreak\n", "line\\\\nbreak → line\\nbreak\n"):
+        text = text.replace(pair.encode(), same.encode())
+    return text
+
+
 def run_pair(old, new, folder, seed):
     before, after, options = make_case(seed)
     a, b = folder / f"{seed}-a.csv", folder / f"{seed}-b.csv"
@@ -88,6 +98,8 @@ def run_pair(old, new, folder, seed):
             stdout = done.stdout
             if name == "old" and "--json" not in mode:
                 stdout = spell_out_line_break(stdout)
+            if name == "new" and "--json" not in mode:
+                stdout = undo_doubled_backslash(stdout)
             results[name] = (done.returncode, stdout, done.stderr)
         if results["old"] != results["new"]:
             return seed, mode, 0, codes
