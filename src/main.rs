@@ -107,7 +107,7 @@ fn parse_args() -> Result<Option<Args>, String> {
     let mut positional = Vec::new();
     let mut keys: Vec<String> = Vec::new();
     let mut ignore: Vec<String> = Vec::new();
-    let mut epsilon: Option<f64> = None;
+    let mut epsilon: Option<String> = None;
     let mut quiet = false;
     // Colour off when the output is redirected: escape codes in a file someone
     // then diffs are noise. There is no isatty in std, so honour NO_COLOR and
@@ -154,10 +154,13 @@ fn parse_args() -> Result<Option<Args>, String> {
                 if !v.is_finite() || v < 0.0 {
                     return Err(format!("--epsilon must be zero or more, got {raw}"));
                 }
-                epsilon = Some(v);
+                if diff::Decimal::parse(&raw).is_none() {
+                    return Err(format!("--epsilon wants a number, got {raw:?}"));
+                }
+                epsilon = Some(raw);
             }
             s if s.starts_with('-') && s.len() > 1 => {
-                return Err(format!("unknown option {s}"));
+                return Err(format!("unknown option {}", diff::printable(s)));
             }
             _ => positional.push(raw_arg.clone()),
         }
@@ -200,8 +203,9 @@ fn parse_args() -> Result<Option<Args>, String> {
 
 fn read(path: &OsString, delimiter: char) -> Result<csv::Table, String> {
     let path = Path::new(path);
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    csv::parse_with(&text, delimiter).map_err(|e| format!("{}: {e}", path.display()))
+    let name = diff::printable(&path.display().to_string());
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{name}: {e}"))?;
+    csv::parse_with(&text, delimiter).map_err(|e| format!("{name}: {e}"))
 }
 
 /// Split a comma-separated column list, dropping blanks so `--key id,` and a
@@ -323,6 +327,11 @@ fn print_summary(r: &diff::Report, color: bool) {
     }
 }
 
+/// A key as it goes to the terminal.
+fn shown_key(k: &[String]) -> String {
+    diff::printable(&diff::show_key(k))
+}
+
 /// How many individual rows to name before summarising the rest.
 const SHOWN: usize = 20;
 
@@ -354,10 +363,10 @@ fn print(r: &diff::Report, color: bool) {
     if !r.added_columns.is_empty() || !r.removed_columns.is_empty() || r.reordered {
         out!("schema");
         for col in &r.removed_columns {
-            out!("  {} column {col}", c.red("−"));
+            out!("  {} column {}", c.red("−"), diff::printable(col));
         }
         for col in &r.added_columns {
-            out!("  {} column {col}", c.green("+"));
+            out!("  {} column {}", c.green("+"), diff::printable(col));
         }
         if r.reordered {
             out!("  {} columns reordered", c.yellow("~"));
@@ -368,9 +377,14 @@ fn print(r: &diff::Report, color: bool) {
     if !r.changed.is_empty() {
         out!("changed · {}", r.changed.len());
         for ch in r.changed.iter().take(SHOWN) {
-            out!("  {}", c.yellow(&diff::show_key(&ch.key)));
+            out!("  {}", c.yellow(&shown_key(&ch.key)));
             for (col, b, a) in &ch.fields {
-                out!("    {col}: {} → {}", c.red(b), c.green(a));
+                out!(
+                    "    {}: {} → {}",
+                    diff::printable(col),
+                    c.red(&diff::printable(b)),
+                    c.green(&diff::printable(a))
+                );
             }
         }
         if r.changed.len() > SHOWN {
@@ -393,7 +407,7 @@ fn print(r: &diff::Report, color: bool) {
         }
         out!("{label} · {}", keys.len());
         for k in keys.iter().take(SHOWN) {
-            out!("  {mark} {}", diff::show_key(k));
+            out!("  {mark} {}", shown_key(k));
         }
         if keys.len() > SHOWN {
             out!("  {}", c.dim(&format!("… and {} more", keys.len() - SHOWN)));
@@ -410,7 +424,7 @@ fn print(r: &diff::Report, color: bool) {
             ))
         );
         for k in r.duplicate_keys.iter().take(SHOWN) {
-            out!("  {}", diff::show_key(k));
+            out!("  {}", shown_key(k));
         }
         out!();
     }

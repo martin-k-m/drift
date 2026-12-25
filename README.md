@@ -116,7 +116,7 @@ The hard part is deciding what counts as the same row. The key rules above are t
 | What | Result |
 |---|---|
 | Unit tests: diff logic, CSV reader, JSON writer | 74 pass |
-| Tests that run the built binary and check output and exit codes | 29 pass |
+| Tests that run the built binary and check output and exit codes | 34 pass |
 | Comparison with a second diff, on 300 random pairs of tables from a fixed seed | Counts match on every pair |
 | Platforms | CI runs the tests on Linux, Windows and macOS, and again on Rust 1.74, the minimum version |
 
