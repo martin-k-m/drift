@@ -21,6 +21,10 @@ downloadable artefact. 0.2.0 is the first release.
   rounding used to hide, is now reported.
 
 ### Fixed
+- In text output, a change between a line break (or a tab or other control
+  character) and the same thing typed out, such as `\n`, printed two identical
+  sides. When the two sides would look the same, typed backslashes are now
+  doubled: `a\nb → a\\nb`. No other output changes.
 - With `--epsilon`, long decimals that differ by more than epsilon, such as
   `12345678901234.5678` and `12345678901234.5679` at `0.000001`, were reported
   as unchanged.

@@ -379,11 +379,18 @@ fn print(r: &diff::Report, color: bool) {
         for ch in r.changed.iter().take(SHOWN) {
             out!("  {}", c.yellow(&shown_key(&ch.key)));
             for (col, b, a) in &ch.fields {
+                let (mut before, mut after) = (diff::printable(b), diff::printable(a));
+                // A real line break and a typed \n both print as \n. When that would
+                // make the two sides look the same, double the typed backslashes.
+                if before == after {
+                    before = diff::printable(&b.replace('\\', "\\\\"));
+                    after = diff::printable(&a.replace('\\', "\\\\"));
+                }
                 out!(
                     "    {}: {} → {}",
                     diff::printable(col),
-                    c.red(&diff::printable(b)),
-                    c.green(&diff::printable(a))
+                    c.red(&before),
+                    c.green(&after)
                 );
             }
         }
