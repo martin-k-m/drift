@@ -659,3 +659,43 @@ fn a_line_break_inside_quotes_is_compared_byte_for_byte() {
     assert_eq!(code, 1, "{out}");
     assert!(out.contains("x\\r\\ny → x\\ny"), "{out}");
 }
+
+#[test]
+fn with_no_quoting_a_quote_is_an_ordinary_character() {
+    // With quoting on, the quote opened on row 1 closes on row 3 and the three
+    // rows read as one field, so the change to row 2 is never named.
+    let s = Scratch::new();
+    let a = s.write("a.tsv", "id\tv\n1\t\"abc\n2\tx\n3\tdef\"\n");
+    let b = s.write("b.tsv", "id\tv\n1\t\"abc\n2\ty\n3\tdef\"\n");
+    let args = [&a, &b, "--key", "id", "-d", "tab", "--no-quoting"];
+    let (code, out, err) = run(&args);
+    assert_eq!(code, 1, "{out}{err}");
+    assert!(out.contains("v: x → y"), "{out}");
+    assert!(out.contains("2 unchanged · 1 changed"), "{out}");
+}
+
+#[test]
+fn with_no_quoting_nothing_about_quotes_is_refused() {
+    let s = Scratch::new();
+    let a = s.write("a.csv", "id,v,w\n1,\"a\"b,\"open\n2,\"\",x\n");
+    let (code, out, err) = run(&[&a, &a, "--key", "id", "--no-quoting"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("2 rows match"), "{out}");
+    // The quotes are part of the value, so `""` is not the empty string.
+    let b = s.write("b.csv", "id,v,w\n1,\"a\"b,\"open\n2,,x\n");
+    let (code, out, _) = run(&[&a, &b, "--key", "id", "--no-quoting"]);
+    assert_eq!(code, 1, "{out}");
+}
+
+#[test]
+fn a_refused_quote_names_the_no_quoting_option() {
+    let s = Scratch::new();
+    for text in ["id,v\n1,\"a\"b\n", "id,v\n1,\"abc\n"] {
+        let a = s.write("a.csv", text);
+        let (code, _, err) = run(&[&a, &a, "--key", "id"]);
+        assert_eq!(code, 2, "{err}");
+        assert!(err.contains("--no-quoting"), "{err}");
+    }
+    let (_, help, _) = run(&["--help"]);
+    assert!(help.contains("--no-quoting"), "{help}");
+}

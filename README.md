@@ -58,6 +58,7 @@ The crate is named `drift-tabular` because `drift` was taken.
 | `-i`, `--ignore <cols>` | Leave these columns out of the comparison |
 | `-e`, `--epsilon <n>` | Treat numbers within `n` of each other as unchanged |
 | `-d`, `--delimiter <c>` | Field separator: one character, or the word `tab`. Default is a comma |
+| `--no-quoting` | Treat the quote character as an ordinary character, for raw TSV exports. Not in the published crate yet |
 | `--summary` | Print only the counts |
 | `--json` | Write the report as JSON |
 | `--quiet` | Print nothing. Use the exit code. `--json` still prints |
@@ -69,6 +70,7 @@ Exit codes: `0` no differences found, `1` differences found, `2` could not run.
 drift yesterday.csv today.csv --key id --quiet || echo "data changed or could not be read"
 drift before.csv after.csv --key region,id --ignore updated_at
 drift before.tsv after.tsv --key id --delimiter tab
+drift before.tsv after.tsv --key id --delimiter tab --no-quoting
 drift before.csv after.csv --key id --epsilon 1e-6
 ```
 
@@ -133,13 +135,14 @@ flowchart LR
 - **`--epsilon` only applies where both values are numbers.** Text is compared exactly.
 - **Output is sorted,** so two runs over the same input are identical and the result can be saved as a fixture.
 - **Long lists in the text output are cut at 20 entries,** and it still says how many there are. JSON is not cut.
-- **The CSV reader is written by hand,** under 100 lines of code, not counting comments and tests. It handles quoted fields, doubled quotes, commas and newlines inside quotes, `\r\n` and `\n`, short and long rows (values past the header are compared too), columns that share a name, a leading byte order mark and a missing final newline.
+- **The CSV reader is written by hand,** about 110 lines of code, not counting comments and tests. It handles quoted fields, doubled quotes, commas and newlines inside quotes, `\r\n` and `\n`, short and long rows (values past the header are compared too), columns that share a name, a leading byte order mark and a missing final newline.
 
 ### Quotes and line breaks
 
 - **A field is quoted only when its first character is a quote.** Its closing quote must be followed by the delimiter, a line break or the end of the file. A quote inside it is written twice, `""`.
 - **Badly quoted input is refused,** with exit `2` and a message naming the file and line. That covers `"a"b`, `"a" ` with a space after the quote, and a quote that is never closed.
 - **A quote later in an unquoted field is plain data,** as in `5" pipe` or `a "b" c`. A space before a quote also makes it data: `a, "b"` holds ` "b"`, space and quotes included.
+- **Raw TSV needs `--no-quoting`.** Such exports do not quote anything. Without the option, a field that starts with `"abc` and a later one that ends with `def"` read as one field, and the rows between them are merged into it with no error. With it, the quote is an ordinary character: every delimiter and line break ends a field, and `""` is two quote characters. This is on `main` and not in the published crate yet.
 - **Line breaks inside quotes are part of the value.** A value with `\r\n` in one file and `\n` in the other is reported as changed. Line breaks between rows can differ freely.
 
 The hard part is deciding what counts as the same row. The key rules above are the answer to that.
@@ -149,7 +152,7 @@ The hard part is deciding what counts as the same row. The key rules above are t
 | What | Result |
 |---|---|
 | Unit tests: diff logic, CSV reader, JSON writer | 78 pass |
-| Tests that run the built binary and check output and exit codes | 41 pass (one runs on Linux only) |
+| Tests that run the built binary and check output and exit codes | 44 pass (one runs on Linux only) |
 | Comparison with a second diff, on 300 random pairs of tables from a fixed seed | Counts match on every pair |
 | Platforms | CI runs the tests on Linux, Windows and macOS, and again on Rust 1.74, the minimum version |
 

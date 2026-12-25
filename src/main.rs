@@ -42,6 +42,8 @@ options:
   -e, --epsilon <n>    treat numbers within n of each other as unchanged
   -d, --delimiter <c>  field separator; a single character, or the word tab
                        (also \\t) for a tab. defaults to a comma
+      --no-quoting     treat the quote character as an ordinary character,
+                       for raw TSV exports
       --summary        print only the counts, not the per-field detail
       --json           write the report as JSON instead of for a person
       --quiet          print nothing; use the exit code
@@ -70,6 +72,7 @@ struct Args {
     json: bool,
     summary: bool,
     delimiter: char,
+    quoting: bool,
     tol: diff::Tolerance,
 }
 
@@ -116,6 +119,7 @@ fn parse_args() -> Result<Option<Args>, String> {
     let mut json = false;
     let mut summary = false;
     let mut delimiter = ',';
+    let mut quoting = true;
 
     // `args_os`, because `args` panics on a file name that is not UTF-8.
     let mut it = std::env::args_os().skip(1);
@@ -134,6 +138,7 @@ fn parse_args() -> Result<Option<Args>, String> {
             "--no-color" => color = false,
             "--json" => json = true,
             "--summary" => summary = true,
+            "--no-quoting" => quoting = false,
             "-d" | "--delimiter" => {
                 let raw = value(it.next(), "--delimiter needs a character")?;
                 delimiter = parse_delimiter(&raw)?;
@@ -194,6 +199,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         json,
         summary,
         delimiter,
+        quoting,
         tol: match epsilon {
             Some(e) => diff::Tolerance::Absolute(e),
             None => diff::Tolerance::Exact,
@@ -201,11 +207,11 @@ fn parse_args() -> Result<Option<Args>, String> {
     }))
 }
 
-fn read(path: &OsString, delimiter: char) -> Result<csv::Table, String> {
+fn read(path: &OsString, delimiter: char, quoting: bool) -> Result<csv::Table, String> {
     let path = Path::new(path);
     let name = diff::printable(&path.display().to_string());
     let text = std::fs::read_to_string(path).map_err(|e| format!("{name}: {e}"))?;
-    csv::parse_with(&text, delimiter).map_err(|e| format!("{name}: {e}"))
+    csv::parse_with(&text, delimiter, quoting).map_err(|e| format!("{name}: {e}"))
 }
 
 /// Split a comma-separated column list, dropping blanks so `--key id,` and a
@@ -229,8 +235,8 @@ fn main() -> ExitCode {
     };
 
     let (before, after) = match (
-        read(&args.before, args.delimiter),
-        read(&args.after, args.delimiter),
+        read(&args.before, args.delimiter, args.quoting),
+        read(&args.after, args.delimiter, args.quoting),
     ) {
         (Ok(b), Ok(a)) => (b, a),
         (Err(e), _) | (_, Err(e)) => {
