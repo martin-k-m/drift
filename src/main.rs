@@ -327,30 +327,6 @@ fn print_summary(r: &diff::Report, color: bool) {
     }
 }
 
-/// A column name or key as it goes to the terminal.
-fn shown_name(s: &str, double: bool) -> String {
-    if double {
-        diff::printable(&s.replace('\\', "\\\\"))
-    } else {
-        diff::printable(s)
-    }
-}
-
-/// Whether two different names would print as the same text, as a real line
-/// break and a typed \n do.
-fn print_alike(names: impl Iterator<Item = String>) -> bool {
-    let mut seen = std::collections::HashMap::new();
-    for name in names {
-        let shown = diff::printable(&name);
-        if let Some(other) = seen.insert(shown, name.clone()) {
-            if other != name {
-                return true;
-            }
-        }
-    }
-    false
-}
-
 /// How many individual rows to name before summarising the rest.
 const SHOWN: usize = 20;
 
@@ -382,7 +358,7 @@ fn print(r: &diff::Report, color: bool) {
     // Typed backslashes are doubled in every key, or every column name, when two
     // of those listed would otherwise look the same. One rule per list, so that
     // a doubled name cannot then match a third one.
-    let double_keys = print_alike(
+    let double_keys = diff::print_alike(
         r.changed
             .iter()
             .take(SHOWN)
@@ -392,7 +368,7 @@ fn print(r: &diff::Report, color: bool) {
             .chain(r.duplicate_keys.iter().take(SHOWN))
             .map(|k| diff::show_key(k)),
     );
-    let double_cols = print_alike(
+    let double_cols = diff::print_alike(
         r.removed_columns
             .iter()
             .chain(&r.added_columns)
@@ -404,8 +380,8 @@ fn print(r: &diff::Report, color: bool) {
             )
             .cloned(),
     );
-    let shown_key = |k: &[String]| shown_name(&diff::show_key(k), double_keys);
-    let shown_col = |s: &str| shown_name(s, double_cols);
+    let shown_key = |k: &[String]| diff::shown_name(&diff::show_key(k), double_keys);
+    let shown_col = |s: &str| diff::shown_name(s, double_cols);
 
     if !r.added_columns.is_empty() || !r.removed_columns.is_empty() || r.reordered {
         out!("schema");

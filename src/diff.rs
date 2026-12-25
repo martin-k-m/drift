@@ -222,15 +222,41 @@ pub fn printable(s: &str) -> String {
     out
 }
 
+/// A column name or key as it goes to the terminal.
+pub fn shown_name(s: &str, double: bool) -> String {
+    if double {
+        printable(&s.replace('\\', "\\\\"))
+    } else {
+        printable(s)
+    }
+}
+
+/// Whether two different names would print as the same text, as a real line
+/// break and a typed \n do.
+pub fn print_alike(names: impl Iterator<Item = String>) -> bool {
+    let mut seen = std::collections::HashMap::new();
+    for name in names {
+        let shown = printable(&name);
+        if let Some(other) = seen.insert(shown, name.clone()) {
+            if other != name {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Resolve key column names to indices in one table, naming the file in the
 /// error so a typo says which side it could not be found on.
 fn key_indices(t: &Table, keys: &[String], which: &str) -> Result<Vec<usize>, String> {
     keys.iter()
         .map(|k| {
             t.column(k).ok_or_else(|| {
+                let double = print_alike(t.header.iter().cloned());
+                let names: Vec<String> = t.header.iter().map(|h| shown_name(h, double)).collect();
                 format!(
                     "no column {k:?} in the {which} file; it has {}",
-                    printable(&list(&t.header))
+                    list(&names)
                 )
             })
         })

@@ -563,6 +563,12 @@ fn keys_and_columns_that_would_print_alike_are_told_apart() {
     assert!(cols.contains("\u{2212} column a\\nb\n"), "{cols}");
     assert!(cols.contains("+ column a\\\\nb\n"), "{cols}");
 
+    // And in the error that lists the columns there are.
+    let a = s.write("a.csv", "id,\"a\nb\",a\\nb\n1,x,y\n");
+    let (code, _, err) = run(&[&a, &a, "--key", "nope"]);
+    assert_eq!(code, 2);
+    assert!(err.contains("it has id, a\\nb, a\\\\nb"), "{err}");
+
     // A third key that looks like the doubled form stays different from it.
     let three = out("id,v\n\"a\nb\",1\n", "id,v\na\\nb,1\na\\\\nb,1\n");
     assert!(three.contains("+ a\\\\nb\n"), "{three}");
