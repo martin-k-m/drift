@@ -615,3 +615,47 @@ fn composite_keys_that_would_print_alike_are_quoted() {
     assert!(plain.contains("\u{2212} a \u{b7} b \u{b7} c\n"), "{plain}");
     assert!(plain.contains("+ d \u{b7} e\n"), "{plain}");
 }
+
+#[test]
+fn a_badly_quoted_field_exits_two_and_names_the_file_and_line() {
+    // `"a"b` used to read as `ab`, so these two files "matched".
+    let s = Scratch::new();
+    let good = s.write("good.csv", "id,v\n1,ab\n");
+    let cases = [
+        ("id,v\n1,\"a\"b\n", "line 2"),
+        ("id,v\n1,\"a\" \n", "line 2"),
+        ("id,v\n1,\"a\nb\"c\n", "line 3"),
+        ("id,v\n1,\"ab\n2,c\n3,d\n", "line 2"),
+    ];
+    for (text, line) in cases {
+        let bad = s.write("bad.csv", text);
+        for pair in [[&bad, &good], [&good, &bad]] {
+            let (code, out, err) = run(&[pair[0], pair[1], "--key", "id"]);
+            assert_eq!(code, 2, "{text:?} {out}{err}");
+            assert!(out.is_empty(), "{out}");
+            assert!(err.contains("bad.csv") && err.contains(line), "{err}");
+        }
+    }
+}
+
+#[test]
+fn a_quote_inside_an_unquoted_field_is_still_data() {
+    let s = Scratch::new();
+    let a = s.write("a.csv", "id,v,w\n1,5\" pipe, \"x\"\n2,a\"b\",c\"\n");
+    let b = s.write(
+        "b.csv",
+        "id,v,w\n1,\"5\"\" pipe\",\" \"\"x\"\"\"\n2,a\"b\",c\"\n",
+    );
+    let (code, out, err) = run(&[&a, &b, "--key", "id"]);
+    assert_eq!(code, 0, "{out}{err}");
+}
+
+#[test]
+fn a_line_break_inside_quotes_is_compared_byte_for_byte() {
+    let s = Scratch::new();
+    let a = s.write("a.csv", "id,v\r\n1,\"x\r\ny\"\r\n");
+    let b = s.write("b.csv", "id,v\n1,\"x\ny\"\n");
+    let (code, out, _) = run(&[&a, &b, "--key", "id"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("x\\r\\ny → x\\ny"), "{out}");
+}
