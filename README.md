@@ -135,14 +135,21 @@ flowchart LR
 - **Long lists in the text output are cut at 20 entries,** and it still says how many there are. JSON is not cut.
 - **The CSV reader is written by hand,** under 100 lines of code, not counting comments and tests. It handles quoted fields, doubled quotes, commas and newlines inside quotes, `\r\n` and `\n`, short and long rows (values past the header are compared too), columns that share a name, a leading byte order mark and a missing final newline.
 
+### Quotes and line breaks
+
+- **A field is quoted only when its first character is a quote.** Its closing quote must be followed by the delimiter, a line break or the end of the file. A quote inside it is written twice, `""`.
+- **Badly quoted input is refused,** with exit `2` and a message naming the file and line. That covers `"a"b`, `"a" ` with a space after the quote, and a quote that is never closed.
+- **A quote later in an unquoted field is plain data,** as in `5" pipe` or `a "b" c`. A space before a quote also makes it data: `a, "b"` holds ` "b"`, space and quotes included.
+- **Line breaks inside quotes are part of the value.** A value with `\r\n` in one file and `\n` in the other is reported as changed. Line breaks between rows can differ freely.
+
 The hard part is deciding what counts as the same row. The key rules above are the answer to that.
 
 ## How it was tested
 
 | What | Result |
 |---|---|
-| Unit tests: diff logic, CSV reader, JSON writer | 74 pass |
-| Tests that run the built binary and check output and exit codes | 38 pass (one runs on Linux only) |
+| Unit tests: diff logic, CSV reader, JSON writer | 78 pass |
+| Tests that run the built binary and check output and exit codes | 41 pass (one runs on Linux only) |
 | Comparison with a second diff, on 300 random pairs of tables from a fixed seed | Counts match on every pair |
 | Platforms | CI runs the tests on Linux, Windows and macOS, and again on Rust 1.74, the minimum version |
 

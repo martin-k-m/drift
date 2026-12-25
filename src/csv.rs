@@ -5,7 +5,12 @@
 //! them, embedded commas and newlines, and both line endings. The field
 //! delimiter is configurable, so TSV and other single-character separated files
 //! read the same way; the quoting rules are unchanged, a delimiter inside a
-//! quoted field is data. It does not do comments or encoding detection, those
+//! quoted field is data.
+//!
+//! A field is quoted when its first character is a quote. Its closing quote
+//! must end the field, and it must have one: anything else is an error, because
+//! any reading of it is a guess that can hide a difference. A quote inside a
+//! field that did not start with one is plain data. It does not do comments or encoding detection, those
 //! are the features that turn a parser into a library, and this is not trying to
 //! be one.
 
@@ -61,6 +66,8 @@ pub fn parse_with(input: &str, delim: char) -> Result<Table, String> {
     let mut quoted = false;
     let mut chars = input.chars().peekable();
     let mut line = 1usize;
+    // Where the last quoted field opened, for the errors.
+    let mut opened = 1usize;
 
     while let Some(c) = chars.next() {
         if in_quotes {
@@ -73,11 +80,33 @@ pub fn parse_with(input: &str, delim: char) -> Result<Table, String> {
                         field.push('"');
                     } else {
                         in_quotes = false;
+                        match chars.peek() {
+                            None | Some('\r' | '\n') => {}
+                            Some(&next) if next == delim => {}
+                            Some(&next) => {
+                                let from = if opened == line {
+                                    String::new()
+                                } else {
+                                    format!(" (the field opened on line {opened})")
+                                };
+                                return Err(format!(
+                                    "line {line}: {next:?} after a closing quote{from}; \
+                                     write a quote inside a quoted field as two quotes"
+                                ));
+                            }
+                        }
                     }
                 }
                 '\n' => {
                     line += 1;
                     field.push('\n');
+                }
+                '\r' => {
+                    // A bare \r ends a line too; \r\n is counted at its \n.
+                    if chars.peek() != Some(&'\n') {
+                        line += 1;
+                    }
+                    field.push('\r');
                 }
                 _ => field.push(c),
             }
@@ -88,6 +117,7 @@ pub fn parse_with(input: &str, delim: char) -> Result<Table, String> {
             '"' if field.is_empty() => {
                 in_quotes = true;
                 quoted = true;
+                opened = line;
             }
             c if c == delim => record.push(std::mem::take(&mut field)),
             '\r' => {
@@ -107,7 +137,9 @@ pub fn parse_with(input: &str, delim: char) -> Result<Table, String> {
     }
 
     if in_quotes {
-        return Err(format!("unterminated quote starting before line {line}"));
+        return Err(format!(
+            "line {opened}: unterminated quote, the field opened here is never closed"
+        ));
     }
 
     // A file not ending in a newline still has a final record.
@@ -185,6 +217,38 @@ mod tests {
     #[test]
     fn unterminated_quote_is_an_error_not_a_panic() {
         assert!(parse("a\n\"oops\n").unwrap_err().contains("unterminated"));
+    }
+
+    #[test]
+    fn text_after_a_closing_quote_is_an_error() {
+        for bad in ["a\n\"a\"b\n", "a\n\"a\" \n", "a\n\"\"x\n", "a\n\"a\"\t\n"] {
+            let e = parse(bad).unwrap_err();
+            assert!(e.starts_with("line 2: "), "{bad:?} {e}");
+        }
+    }
+
+    #[test]
+    fn quote_errors_name_the_right_line() {
+        let e = parse("a\r\"x\ry\"z\r").unwrap_err();
+        assert!(
+            e.starts_with("line 3: ") && e.contains("opened on line 2"),
+            "{e}"
+        );
+        let e = parse("a\r\n\"x\r\ny\r\n").unwrap_err();
+        assert!(e.starts_with("line 2: unterminated"), "{e}");
+    }
+
+    #[test]
+    fn a_closing_quote_may_end_the_file_or_meet_any_delimiter() {
+        assert_eq!(parse("a\n\"x\"").unwrap().rows, [["x"]]);
+        let t = parse_with("a;b\r\n\"x\";\"y\"\r\n", ';').unwrap();
+        assert_eq!(t.rows, [["x", "y"]]);
+    }
+
+    #[test]
+    fn a_quote_inside_an_unquoted_field_is_data() {
+        let t = parse("a,b,c\n5\" pipe, \"x\",a\"b\"\n").unwrap();
+        assert_eq!(t.rows[0], ["5\" pipe", " \"x\"", "a\"b\""]);
     }
 
     #[test]

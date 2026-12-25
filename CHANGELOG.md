@@ -21,6 +21,12 @@ downloadable artefact. 0.2.0 is the first release.
   rounding used to hide, is now reported.
 
 ### Fixed
+- A badly quoted field was read as something else: `"a"b` became `ab`, so two
+  different files could report no differences. Text after a closing quote is now
+  refused with exit 2, naming the file and line. This includes a space, as in
+  `"a" ,b`. A quote inside an unquoted field is still plain data.
+- The error for a quote that is never closed named the last line of the file. It
+  now names the line where the quote opened.
 - In text output, a change between a line break (or a tab or other control
   character) and the same thing typed out, such as `\n`, printed two identical
   sides. When the two sides would look the same, typed backslashes are now
