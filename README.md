@@ -135,7 +135,7 @@ flowchart LR
 - **`--epsilon` only applies where both values are numbers.** Text is compared exactly.
 - **Output is sorted,** so two runs over the same input are identical and the result can be saved as a fixture.
 - **Long lists in the text output are cut at 20 entries,** and it still says how many there are. JSON is not cut.
-- **The CSV reader is written by hand,** under 100 lines of code, not counting comments and tests. It handles quoted fields, doubled quotes, commas and newlines inside quotes, `\r\n` and `\n`, short and long rows (values past the header are compared too), columns that share a name, a leading byte order mark and a missing final newline.
+- **The CSV reader is written by hand,** about 110 lines of code, not counting comments and tests. It handles quoted fields, doubled quotes, commas and newlines inside quotes, `\r\n` and `\n`, short and long rows (values past the header are compared too), columns that share a name, a leading byte order mark and a missing final newline.
 
 ### Quotes and line breaks
 
