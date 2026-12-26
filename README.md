@@ -55,8 +55,8 @@ The crate is named `drift-tabular` because `drift` was taken.
 | Option | What it does |
 |---|---|
 | `-k`, `--key <cols>` | Column or columns that identify a row, comma separated. Required |
-| `-i`, `--ignore <cols>` | Leave these columns out of the comparison |
-| `-e`, `--epsilon <n>` | Treat numbers within `n` of each other as unchanged |
+| `-i`, `--ignore <cols>` | Leave these columns' values out of the comparison. Adding, removing or moving one is still reported as a schema change |
+| `-e`, `--epsilon <n>` | Treat numbers within `n` of each other as unchanged. Spaces around a number are ignored |
 | `-d`, `--delimiter <c>` | Field separator: one character, or the word `tab`. Default is a comma |
 | `--no-quoting` | Treat the quote character as an ordinary character, for raw TSV exports |
 | `--summary` | Print only the counts |
@@ -131,8 +131,8 @@ flowchart LR
 - **Composite keys stay as separate parts.** Joining them into one string would make `("a,b", "c")` and `("a", "b,c")` the same key and pair unrelated rows.
 - **A column that exists on one side only is reported once,** as a schema change. It is not reported again on every row.
 - **Reordered columns are flagged** and count as a difference, though no row counts as changed.
-- **Ignored columns are never compared.** Naming a column as both a key and ignored is an error.
-- **`--epsilon` only applies where both values are numbers.** Text is compared exactly.
+- **Ignored columns' values are never compared.** Adding, removing or moving an ignored column is still a schema change. Naming a column as both a key and ignored is an error.
+- **`--epsilon` only applies where both values are numbers.** Spaces around a number are ignored. Text is compared exactly.
 - **Output is sorted,** so two runs over the same input are identical and the result can be saved as a fixture.
 - **Long lists in the text output are cut at 20 entries,** and it still says how many there are. JSON is not cut.
 - **The CSV reader is written by hand,** about 110 lines of code, not counting comments and tests. It handles quoted fields, doubled quotes, commas and newlines inside quotes, `\r\n` and `\n`, short and long rows (values past the header are compared too), columns that share a name, a leading byte order mark and a missing final newline.
@@ -152,7 +152,7 @@ The hard part is deciding what counts as the same row. The key rules above are t
 | What | Result |
 |---|---|
 | Unit tests: diff logic, CSV reader, JSON writer | 78 pass |
-| Tests that run the built binary and check output and exit codes | 44 pass (one runs on Linux only) |
+| Tests that run the built binary and check output and exit codes | 50 pass (two run on Linux only) |
 | Comparison with a second diff, on 300 random pairs of tables from a fixed seed | Counts match on every pair |
 | Platforms | CI runs the tests on Linux, Windows and macOS, and again on Rust 1.74, the minimum version |
 

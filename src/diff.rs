@@ -58,12 +58,17 @@ pub fn show_key(k: &[String]) -> String {
 
 /// A key with each part in quotes, so that where one part ends and the next
 /// begins cannot be mistaken. Backslashes and quotes inside a part are escaped.
-pub fn quoted_key(k: &[String]) -> String {
+pub fn quoted_key(k: &[String], style: Style) -> String {
     let parts: Vec<String> = k
         .iter()
         .map(|p| {
             let escaped = p.replace('\\', "\\\\").replace('"', "\\\"");
-            format!("\"{}\"", printable(&escaped))
+            // The backslashes are doubled already.
+            let style = Style {
+                double: false,
+                ..style
+            };
+            format!("\"{}\"", shown_name(&escaped, style))
         })
         .collect();
     show_key(&parts)
@@ -235,28 +240,114 @@ pub fn printable(s: &str) -> String {
     out
 }
 
-/// A column name or key as it goes to the terminal.
-pub fn shown_name(s: &str, double: bool) -> String {
-    if double {
+/// How a list of names or values is written so that no two of them look alike.
+#[derive(Clone, Copy)]
+pub struct Style {
+    /// Double typed backslashes.
+    double: bool,
+    /// Spell out invisible characters.
+    reveal: bool,
+}
+
+/// Characters that take no room on the screen.
+fn no_width(c: char) -> bool {
+    matches!(
+        c,
+        '\u{ad}'
+            | '\u{34f}'
+            | '\u{61c}'
+            | '\u{115f}'
+            | '\u{1160}'
+            | '\u{17b4}'
+            | '\u{17b5}'
+            | '\u{180b}'..='\u{180f}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{3164}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}'
+            | '\u{ffa0}'
+            | '\u{fff0}'..='\u{fffb}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e0fff}'
+    )
+}
+
+/// A space that is not the ordinary one, such as a non-breaking space.
+fn odd_space(c: char) -> bool {
+    c != ' ' && c.is_whitespace()
+}
+
+/// Printable text as a reader sees it. Every space looks the same, and one at
+/// either end is hard to see at all.
+fn seen(text: &str) -> String {
+    let flat: String = text
+        .chars()
+        .filter(|&c| !no_width(c))
+        .map(|c| if odd_space(c) { ' ' } else { c })
+        .collect();
+    flat.trim_matches(' ').to_string()
+}
+
+/// A column name, key or value as it goes to the terminal.
+pub fn shown_name(s: &str, style: Style) -> String {
+    let text = if style.double {
         printable(&s.replace('\\', "\\\\"))
     } else {
         printable(s)
+    };
+    if !style.reveal {
+        return text;
     }
-}
-
-/// Whether two different names would print as the same text, as a real line
-/// break and a typed \n do.
-pub fn print_alike(names: impl Iterator<Item = String>) -> bool {
-    let mut seen = std::collections::HashMap::new();
-    for name in names {
-        let shown = printable(&name);
-        if let Some(other) = seen.insert(shown, name.clone()) {
-            if other != name {
-                return true;
-            }
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if no_width(c) || odd_space(c) {
+            out.extend(c.escape_unicode());
+        } else {
+            out.push(c);
         }
     }
-    false
+    out
+}
+
+/// The style for a list: invisible characters are spelled out when two different
+/// names would look the same, as "a" and "a" with a zero-width space do. Typed
+/// backslashes are doubled when two would still print the same, as a real line
+/// break and a typed \n do.
+pub fn style_for(names: impl Iterator<Item = String>) -> Style {
+    let names: Vec<String> = names.collect();
+    let reveal = collide(&names, |n| seen(&printable(n)));
+    let plain = Style {
+        double: false,
+        reveal,
+    };
+    let double = collide(&names, |n| shown_name(n, plain));
+    Style { double, reveal }
+}
+
+/// Whether two different names come out as the same text.
+fn collide(names: &[String], as_shown: impl Fn(&str) -> String) -> bool {
+    let mut seen = HashMap::new();
+    names.iter().any(|name| {
+        seen.insert(as_shown(name), name)
+            .is_some_and(|other| other != name)
+    })
+}
+
+/// The position of the column an option names: the exact name, or else the only
+/// name that equals it once the spaces around both are trimmed.
+pub fn named(t: &Table, name: &str) -> Option<usize> {
+    t.column(name).or_else(|| {
+        let mut close = t
+            .header
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| h.trim() == name.trim());
+        let (i, first) = close.next()?;
+        close.all(|(_, h)| h == first).then_some(i)
+    })
 }
 
 /// Resolve key column names to indices in one table, naming the file in the
@@ -264,9 +355,9 @@ pub fn print_alike(names: impl Iterator<Item = String>) -> bool {
 fn key_indices(t: &Table, keys: &[String], which: &str) -> Result<Vec<usize>, String> {
     keys.iter()
         .map(|k| {
-            t.column(k).ok_or_else(|| {
-                let double = print_alike(t.header.iter().cloned());
-                let names: Vec<String> = t.header.iter().map(|h| shown_name(h, double)).collect();
+            named(t, k).ok_or_else(|| {
+                let style = style_for(t.header.iter().chain([k]).cloned());
+                let names: Vec<String> = t.header.iter().map(|h| shown_name(h, style)).collect();
                 format!(
                     "no column {k:?} in the {which} file; it has {}",
                     list(&names)
@@ -336,10 +427,18 @@ pub fn compare(
     // point of dropping it at this step is that an ignored column cannot make
     // a row count as changed, it is not compared at all rather than compared
     // and forgiven.
+    let ignored: HashSet<&String> = ignore
+        .iter()
+        .flat_map(|name| {
+            [before, after]
+                .into_iter()
+                .filter_map(move |t| named(t, name).map(|i| &t.header[i]))
+        })
+        .collect();
     let shared: Vec<(&String, usize, usize)> = bcols
         .iter()
         .enumerate()
-        .filter(|(i, _)| !ignore.contains(&before.header[*i]))
+        .filter(|(i, _)| !ignored.contains(&before.header[*i]))
         .filter_map(|(i, c)| aat.get(c).map(|&j| (&before.header[i], i, j)))
         .collect();
 
