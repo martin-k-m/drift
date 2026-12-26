@@ -9,7 +9,7 @@
 
 **Limits:** both files are held in memory. A repeated key can hide a changed row without changing the exit code. [All limits](#limits).
 
-**Versions:** this page describes `main` (0.3.0, not released). [crates.io](https://crates.io/crates/drift-tabular) has only 0.2.0, which is older and can answer "no differences" when there are some. Build from source to get what is described here.
+**Versions:** this page describes 0.3.0. 0.2.0 can answer "no differences" when there are some, so upgrade if you have it.
 
 ## Two-minute demo
 
@@ -40,12 +40,12 @@ From clone to the last test took about 10 seconds on 25 December 2026 (Intel Cor
 
 <img src="docs/img/diff.png" width="560" alt="Terminal session: two CSV files with rows in a different order, and drift reporting one new column, two changed rows, one removed and one added">
 
-*Output from `main`. The second file is re-sorted and has a new timestamp on every row.*
+*Output from 0.3.0. The second file is re-sorted and has a new timestamp on every row.*
 
-## Install the published version
+## Install
 
 ```bash
-cargo install drift-tabular     # 0.2.0, installs the `drift` command
+cargo install drift-tabular     # installs the `drift` command
 ```
 
 The crate is named `drift-tabular` because `drift` was taken.
@@ -58,7 +58,7 @@ The crate is named `drift-tabular` because `drift` was taken.
 | `-i`, `--ignore <cols>` | Leave these columns out of the comparison |
 | `-e`, `--epsilon <n>` | Treat numbers within `n` of each other as unchanged |
 | `-d`, `--delimiter <c>` | Field separator: one character, or the word `tab`. Default is a comma |
-| `--no-quoting` | Treat the quote character as an ordinary character, for raw TSV exports. Not in the published crate yet |
+| `--no-quoting` | Treat the quote character as an ordinary character, for raw TSV exports |
 | `--summary` | Print only the counts |
 | `--json` | Write the report as JSON |
 | `--quiet` | Print nothing. Use the exit code. `--json` still prints |
@@ -142,7 +142,7 @@ flowchart LR
 - **A field is quoted only when its first character is a quote.** Its closing quote must be followed by the delimiter, a line break or the end of the file. A quote inside it is written twice, `""`.
 - **Badly quoted input is refused,** with exit `2` and a message naming the file and line. That covers `"a"b`, `"a" ` with a space after the quote, and a quote that is never closed.
 - **A quote later in an unquoted field is plain data,** as in `5" pipe` or `a "b" c`. A space before a quote also makes it data: `a, "b"` holds ` "b"`, space and quotes included.
-- **Raw TSV needs `--no-quoting`.** Such exports do not quote anything. Without the option, a field that starts with `"abc` and a later one that ends with `def"` read as one field, and the rows between them are merged into it with no error. With it, the quote is an ordinary character: every delimiter and line break ends a field, and `""` is two quote characters. This is on `main` and not in the published crate yet.
+- **Raw TSV needs `--no-quoting`.** Such exports do not quote anything. Without the option, a field that starts with `"abc` and a later one that ends with `def"` read as one field, and the rows between them are merged into it with no error. With it, the quote is an ordinary character: every delimiter and line break ends a field, and `""` is two quote characters.
 - **Line breaks inside quotes are part of the value.** A value with `\r\n` in one file and `\n` in the other is reported as changed. Line breaks between rows can differ freely.
 
 The hard part is deciding what counts as the same row. The key rules above are the answer to that.
@@ -171,11 +171,11 @@ Both files hold every key twice. Release builds, measured 25 December 2026 on th
 | Rows in each file | 25,000 | 50,000 | 100,000 | 200,000 |
 |---|---|---|---|---|
 | Before | 0.48 s | 2.35 s | 16.62 s | 113.83 s |
-| After (`main`) | 0.03 s | 0.10 s | 0.27 s | 0.44 s |
+| After | 0.03 s | 0.10 s | 0.27 s | 0.44 s |
 
 The times vary a lot between runs. Three runs at 200,000 rows (one about 23 December, two on 25 December) gave 58 to 114 s before and 0.28 to 0.44 s after. Trust the shape, not the digits.
 
-The same day, 20,000 random pairs of files, each in five output modes, gave matching output and exit codes from the old build and `main`. 18,293 of the pairs had repeated keys. The script allows for one later change in how text output spells a line break inside a value.
+The same day, 20,000 random pairs of files, each in five output modes, gave matching output and exit codes from the old build and the new one. 18,293 of the pairs had repeated keys. The script allows for one later change in how text output spells a line break inside a value.
 
 ```bash
 git worktree add ../before 73a8588 && cargo build --release --manifest-path ../before/Cargo.toml
@@ -195,7 +195,7 @@ python3 scripts/scaling.py --old ../before/target/release/drift --new target/rel
 - The CSV reader does not handle comments or detect encodings.
 - It compares rows and fields of delimited text. It does not read nested data or other file formats.
 - `--key` and `--ignore` split on commas, so a column with a comma in its name cannot be named.
-- The published 0.2.0 does not have the fixes on `main`. For example it exits `0` when only a value past the last header column changed, when only the second of two same-named columns changed, or, with `--epsilon 0`, when `9007199254740993` became `9007199254740992`. See [CHANGELOG.md](CHANGELOG.md).
+- 0.2.0 does not have the fixes in 0.3.0. For example it exits `0` when only a value past the last header column changed, when only the second of two same-named columns changed, or, with `--epsilon 0`, when `9007199254740993` became `9007199254740992`. See [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

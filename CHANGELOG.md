@@ -7,7 +7,7 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 0.1.0 was never tagged or released; it describes the work rather than a
 downloadable artefact. 0.2.0 is the first release.
 
-## 0.3.0 - not released yet
+## 0.3.0 - 2026-12-26
 
 Some inputs that 0.2.0 accepted are now refused, and some exit codes change.
 
