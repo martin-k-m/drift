@@ -266,7 +266,7 @@ fn main() -> ExitCode {
                 .all(|t| diff::named(t, name).is_none())
             {
                 complain(format_args!(
-                    "warning: --ignore {name:?} matches no column in either file"
+                    "warning: --ignore {name:?} does not name one column in either file, so nothing is ignored for it"
                 ));
             }
         }
