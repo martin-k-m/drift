@@ -7,14 +7,14 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 0.1.0 was never tagged or released; it describes the work rather than a
 downloadable artefact. 0.2.0 is the first release.
 
-## Unreleased
+## 0.3.0 - 2026-12-26
+
+Some inputs that 0.2.0 accepted are now refused, and some exit codes change.
 
 ### Added
 - `--no-quoting` treats the quote character as an ordinary character, for raw
   TSV exports. The default is unchanged. The error for a badly quoted field now
   names the option.
-
-## 0.2.1
 
 ### Changed
 - Text output and error messages now spell out control characters in column
@@ -70,6 +70,14 @@ downloadable artefact. 0.2.0 is the first release.
 - Files where many keys repeat took time growing with the square of the number
   of repeated keys, so 200,000 rows could run for minutes. The repeated keys are
   now kept in a set. The output is the same, byte for byte.
+- A header like `id, updated_at` gave a name that `--key` and `--ignore` could
+  not match. When no name matches exactly, spaces around names are now ignored.
+  An `--ignore` name that does not name one column now prints a warning.
+- When stderr could not be written, drift panicked and exited 101. The exit
+  code is now the usual one.
+- Text output could print two sides, keys or column names that looked the same
+  when they differed only by invisible characters, such as a zero-width or
+  non-breaking space. Those are now spelled out, as in `\u{200b}`.
 
 ## 0.2.0 - 2026-08-16
 

@@ -9,13 +9,19 @@ use std::io::{ErrorKind, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
+/// Write a line to stderr. `eprintln!` panics when stderr cannot be written,
+/// so this ignores that: the exit code is the answer either way.
+fn complain(text: std::fmt::Arguments) {
+    let _ = writeln!(std::io::stderr(), "drift: {text}");
+}
+
 /// Write to stdout without the panic `println!` raises when the reader has gone
 /// away, as under `| head`. The exit code still says whether the data moved.
 /// Any other failure, such as a full disk, is exit 2.
 fn emit(text: std::fmt::Arguments) {
     if let Err(e) = std::io::stdout().write_fmt(text) {
         if e.kind() != ErrorKind::BrokenPipe {
-            eprintln!("drift: cannot write output: {e}");
+            complain(format_args!("cannot write output: {e}"));
             std::process::exit(2);
         }
     }
@@ -229,7 +235,7 @@ fn main() -> ExitCode {
         Ok(None) => return ExitCode::SUCCESS,
         Ok(Some(a)) => a,
         Err(e) => {
-            eprintln!("drift: {e}");
+            complain(format_args!("{e}"));
             return ExitCode::from(2);
         }
     };
@@ -240,7 +246,7 @@ fn main() -> ExitCode {
     ) {
         (Ok(b), Ok(a)) => (b, a),
         (Err(e), _) | (_, Err(e)) => {
-            eprintln!("drift: {e}");
+            complain(format_args!("{e}"));
             return ExitCode::from(2);
         }
     };
@@ -248,10 +254,23 @@ fn main() -> ExitCode {
     let report = match diff::compare(&before, &after, &args.keys, &args.ignore, args.tol) {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("drift: {e}");
+            complain(format_args!("{e}"));
             return ExitCode::from(2);
         }
     };
+
+    if !args.quiet {
+        for name in &args.ignore {
+            if [&before, &after]
+                .iter()
+                .all(|t| diff::named(t, name).is_none())
+            {
+                complain(format_args!(
+                    "warning: --ignore {name:?} does not name one column in either file, so nothing is ignored for it"
+                ));
+            }
+        }
+    }
 
     if args.json {
         // --json wins over --quiet: a caller asking for the report in a form a
@@ -365,9 +384,10 @@ fn print(r: &diff::Report, color: bool) {
         }
     }
 
-    // Typed backslashes are doubled in every key, or every column name, when two
-    // of those listed would otherwise look the same. One rule per list, so that
-    // a doubled name cannot then match a third one.
+    // Invisible characters are spelled out, and typed backslashes doubled, in
+    // every key, or every column name, when two of those listed would otherwise
+    // look the same. One rule per list, so that a doubled name cannot then match
+    // a third one.
     let listed: Vec<&Vec<String>> = r
         .changed
         .iter()
@@ -377,15 +397,15 @@ fn print(r: &diff::Report, color: bool) {
         .chain(r.added_rows.iter().take(SHOWN))
         .chain(r.duplicate_keys.iter().take(SHOWN))
         .collect();
-    let double_keys = diff::print_alike(listed.iter().map(|k| diff::show_key(k)));
+    let key_style = diff::style_for(listed.iter().map(|k| diff::show_key(k)));
     // Keys of several columns can also match because a value holds the " · "
     // that joins them. Then every part is quoted.
     let mut seen = std::collections::HashMap::new();
     let quote_keys = listed.iter().any(|&k| {
-        let shown = diff::shown_name(&diff::show_key(k), double_keys);
+        let shown = diff::shown_name(&diff::show_key(k), key_style);
         seen.insert(shown, k).is_some_and(|other| other != k)
     });
-    let double_cols = diff::print_alike(
+    let col_style = diff::style_for(
         r.removed_columns
             .iter()
             .chain(&r.added_columns)
@@ -399,12 +419,12 @@ fn print(r: &diff::Report, color: bool) {
     );
     let shown_key = |k: &[String]| {
         if quote_keys {
-            diff::quoted_key(k)
+            diff::quoted_key(k, key_style)
         } else {
-            diff::shown_name(&diff::show_key(k), double_keys)
+            diff::shown_name(&diff::show_key(k), key_style)
         }
     };
-    let shown_col = |s: &str| diff::shown_name(s, double_cols);
+    let shown_col = |s: &str| diff::shown_name(s, col_style);
 
     if !r.added_columns.is_empty() || !r.removed_columns.is_empty() || r.reordered {
         out!("schema");
@@ -425,13 +445,11 @@ fn print(r: &diff::Report, color: bool) {
         for ch in r.changed.iter().take(SHOWN) {
             out!("  {}", c.yellow(&shown_key(&ch.key)));
             for (col, b, a) in &ch.fields {
-                let (mut before, mut after) = (diff::printable(b), diff::printable(a));
-                // A real line break and a typed \n both print as \n. When that would
-                // make the two sides look the same, double the typed backslashes.
-                if before == after {
-                    before = diff::printable(&b.replace('\\', "\\\\"));
-                    after = diff::printable(&a.replace('\\', "\\\\"));
-                }
+                // The two sides must not look the same, as a real line break
+                // and a typed \n would, or two values apart only by a
+                // zero-width space.
+                let style = diff::style_for([b, a].into_iter().cloned());
+                let (before, after) = (diff::shown_name(b, style), diff::shown_name(a, style));
                 out!(
                     "    {}: {} → {}",
                     shown_col(col),
