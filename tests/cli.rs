@@ -744,7 +744,7 @@ fn an_ignore_name_that_matches_no_column_is_warned_about() {
     let s = Scratch::new();
     let a = s.write("a.csv", "id,v\n1,a\n");
     let b = s.write("b.csv", "id,v,new\n1,a,x\n");
-    let warning = "drift: warning: --ignore \"nosuch\" matches no column in either file\n";
+    let warning = "drift: warning: --ignore \"nosuch\" does not name one column in either file, so nothing is ignored for it\n";
     for (after, want) in [(&a, 0), (&b, 1)] {
         let (code, out, err) = run(&[&a, after, "--key", "id", "--ignore", "nosuch"]);
         assert_eq!(code, want, "{out}{err}");

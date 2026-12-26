@@ -72,7 +72,7 @@ Some inputs that 0.2.0 accepted are now refused, and some exit codes change.
   now kept in a set. The output is the same, byte for byte.
 - A header like `id, updated_at` gave a name that `--key` and `--ignore` could
   not match. When no name matches exactly, spaces around names are now ignored.
-  An `--ignore` name that matches no column now prints a warning.
+  An `--ignore` name that does not name one column now prints a warning.
 - When stderr could not be written, drift panicked and exited 101. The exit
   code is now the usual one.
 - Text output could print two sides, keys or column names that looked the same
