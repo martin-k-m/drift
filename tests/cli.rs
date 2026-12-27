@@ -617,6 +617,20 @@ fn composite_keys_that_would_print_alike_are_quoted() {
 }
 
 #[test]
+fn composite_keys_apart_only_by_end_spaces_are_quoted() {
+    let s = Scratch::new();
+    let a = s.write("a.csv", "id,k\n1,x\n");
+    let b = s.write("b.csv", "id,k\n1 ,x\n");
+    let done = Command::new(BIN)
+        .args([&a, &b, "--key", "id,k", "--no-color"])
+        .output()
+        .unwrap();
+    let out = String::from_utf8(done.stdout).unwrap();
+    assert!(out.contains("\u{2212} \"1\" \u{b7} \"x\"\n"), "{out}");
+    assert!(out.contains("+ \"1 \" \u{b7} \"x\"\n"), "{out}");
+}
+
+#[test]
 fn a_badly_quoted_field_exits_two_and_names_the_file_and_line() {
     // `"a"b` used to read as `ab`, so these two files "matched".
     let s = Scratch::new();

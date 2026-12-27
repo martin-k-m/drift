@@ -417,11 +417,15 @@ fn print(r: &diff::Report, color: bool) {
         .collect();
     let key_style = diff::style_for(listed.iter().map(|k| diff::show_key(k)));
     // Keys of several columns can also match because a value holds the " · "
-    // that joins them. Then every part is quoted.
+    // that joins them, or differ only by spaces at the ends of a part. Then every
+    // part is quoted.
     let mut seen = std::collections::HashMap::new();
+    let mut trimmed = std::collections::HashMap::new();
     let quote_keys = listed.iter().any(|&k| {
         let shown = diff::shown_name(&diff::show_key(k), key_style);
+        let bare: Vec<&str> = k.iter().map(|p| p.trim_matches(' ')).collect();
         seen.insert(shown, k).is_some_and(|other| other != k)
+            || k.len() > 1 && trimmed.insert(bare, k).is_some_and(|other| other != k)
     });
     let col_style = diff::style_for(
         r.removed_columns
