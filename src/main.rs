@@ -5,9 +5,15 @@ mod diff;
 mod json;
 
 use std::ffi::OsString;
-use std::io::{ErrorKind, Write};
+use std::io::{ErrorKind, IsTerminal, Write};
 use std::path::Path;
 use std::process::ExitCode;
+
+/// Write a line to stderr. `eprintln!` panics when stderr cannot be written,
+/// so this ignores that: the exit code is the answer either way.
+fn complain(text: std::fmt::Arguments) {
+    let _ = writeln!(std::io::stderr(), "drift: {text}");
+}
 
 /// Write to stdout without the panic `println!` raises when the reader has gone
 /// away, as under `| head`. The exit code still says whether the data moved.
@@ -15,7 +21,7 @@ use std::process::ExitCode;
 fn emit(text: std::fmt::Arguments) {
     if let Err(e) = std::io::stdout().write_fmt(text) {
         if e.kind() != ErrorKind::BrokenPipe {
-            eprintln!("drift: cannot write output: {e}");
+            complain(format_args!("cannot write output: {e}"));
             std::process::exit(2);
         }
     }
@@ -47,12 +53,12 @@ options:
       --summary        print only the counts, not the per-field detail
       --json           write the report as JSON instead of for a person
       --quiet          print nothing; use the exit code
-      --no-color       plain output
+      --no-color       no colour; output that is not a terminal has none
   -h, --help           this
   -V, --version        version
 
 exit codes:
-  0  identical      1  differences found      2  could not run
+  0  no differences found   1  differences found   2  could not run
 
 Rows are matched on the key, not by position, so a row that only moved is
 unchanged. Comparing exit code 1 is how a pipeline asks \"did this data move\".
@@ -113,9 +119,8 @@ fn parse_args() -> Result<Option<Args>, String> {
     let mut epsilon: Option<String> = None;
     let mut quiet = false;
     // Colour off when the output is redirected: escape codes in a file someone
-    // then diffs are noise. There is no isatty in std, so honour NO_COLOR and
-    // let --no-color cover the rest.
-    let mut color = std::env::var_os("NO_COLOR").is_none();
+    // then diffs are noise.
+    let mut color = std::env::var_os("NO_COLOR").is_none() && std::io::stdout().is_terminal();
     let mut json = false;
     let mut summary = false;
     let mut delimiter = ',';
@@ -210,8 +215,27 @@ fn parse_args() -> Result<Option<Args>, String> {
 fn read(path: &OsString, delimiter: char, quoting: bool) -> Result<csv::Table, String> {
     let path = Path::new(path);
     let name = diff::printable(&path.display().to_string());
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{name}: {e}"))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("{name}: {e}"))?;
+    let text = String::from_utf8(bytes).map_err(|e| {
+        let valid = e.utf8_error().valid_up_to();
+        format!("{name}: {}", not_utf8(e.as_bytes(), valid))
+    })?;
     csv::parse_with(&text, delimiter, quoting).map_err(|e| format!("{name}: {e}"))
+}
+
+/// What to say about a file that is not UTF-8, given how much of it was.
+fn not_utf8(bytes: &[u8], valid: usize) -> String {
+    if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
+        return "the file is UTF-16; save it as UTF-8".into();
+    }
+    // Lines end at \n, or at a \r with no \n after it, as in the CSV reader.
+    let line = 1
+        + (0..valid)
+            .filter(|&i| {
+                bytes[i] == b'\n' || (bytes[i] == b'\r' && bytes.get(i + 1) != Some(&b'\n'))
+            })
+            .count();
+    format!("line {line}: not valid UTF-8; save the file as UTF-8")
 }
 
 /// Split a comma-separated column list, dropping blanks so `--key id,` and a
@@ -229,7 +253,7 @@ fn main() -> ExitCode {
         Ok(None) => return ExitCode::SUCCESS,
         Ok(Some(a)) => a,
         Err(e) => {
-            eprintln!("drift: {e}");
+            complain(format_args!("{e}"));
             return ExitCode::from(2);
         }
     };
@@ -240,7 +264,7 @@ fn main() -> ExitCode {
     ) {
         (Ok(b), Ok(a)) => (b, a),
         (Err(e), _) | (_, Err(e)) => {
-            eprintln!("drift: {e}");
+            complain(format_args!("{e}"));
             return ExitCode::from(2);
         }
     };
@@ -248,10 +272,23 @@ fn main() -> ExitCode {
     let report = match diff::compare(&before, &after, &args.keys, &args.ignore, args.tol) {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("drift: {e}");
+            complain(format_args!("{e}"));
             return ExitCode::from(2);
         }
     };
+
+    if !args.quiet {
+        for name in &args.ignore {
+            if [&before, &after]
+                .iter()
+                .all(|t| diff::named(t, name).is_none())
+            {
+                complain(format_args!(
+                    "warning: --ignore {name:?} does not name one column in either file, so nothing is ignored for it"
+                ));
+            }
+        }
+    }
 
     if args.json {
         // --json wins over --quiet: a caller asking for the report in a form a
@@ -365,9 +402,10 @@ fn print(r: &diff::Report, color: bool) {
         }
     }
 
-    // Typed backslashes are doubled in every key, or every column name, when two
-    // of those listed would otherwise look the same. One rule per list, so that
-    // a doubled name cannot then match a third one.
+    // Invisible characters are spelled out, and typed backslashes doubled, in
+    // every key, or every column name, when two of those listed would otherwise
+    // look the same. One rule per list, so that a doubled name cannot then match
+    // a third one.
     let listed: Vec<&Vec<String>> = r
         .changed
         .iter()
@@ -377,15 +415,19 @@ fn print(r: &diff::Report, color: bool) {
         .chain(r.added_rows.iter().take(SHOWN))
         .chain(r.duplicate_keys.iter().take(SHOWN))
         .collect();
-    let double_keys = diff::print_alike(listed.iter().map(|k| diff::show_key(k)));
+    let key_style = diff::style_for(listed.iter().map(|k| diff::show_key(k)));
     // Keys of several columns can also match because a value holds the " · "
-    // that joins them. Then every part is quoted.
+    // that joins them, or differ only by spaces at the ends of a part. Then every
+    // part is quoted.
     let mut seen = std::collections::HashMap::new();
+    let mut trimmed = std::collections::HashMap::new();
     let quote_keys = listed.iter().any(|&k| {
-        let shown = diff::shown_name(&diff::show_key(k), double_keys);
+        let shown = diff::shown_name(&diff::show_key(k), key_style);
+        let bare: Vec<&str> = k.iter().map(|p| p.trim_matches(' ')).collect();
         seen.insert(shown, k).is_some_and(|other| other != k)
+            || k.len() > 1 && trimmed.insert(bare, k).is_some_and(|other| other != k)
     });
-    let double_cols = diff::print_alike(
+    let col_style = diff::style_for(
         r.removed_columns
             .iter()
             .chain(&r.added_columns)
@@ -399,12 +441,12 @@ fn print(r: &diff::Report, color: bool) {
     );
     let shown_key = |k: &[String]| {
         if quote_keys {
-            diff::quoted_key(k)
+            diff::quoted_key(k, key_style)
         } else {
-            diff::shown_name(&diff::show_key(k), double_keys)
+            diff::shown_name(&diff::show_key(k), key_style)
         }
     };
-    let shown_col = |s: &str| diff::shown_name(s, double_cols);
+    let shown_col = |s: &str| diff::shown_name(s, col_style);
 
     if !r.added_columns.is_empty() || !r.removed_columns.is_empty() || r.reordered {
         out!("schema");
@@ -425,13 +467,11 @@ fn print(r: &diff::Report, color: bool) {
         for ch in r.changed.iter().take(SHOWN) {
             out!("  {}", c.yellow(&shown_key(&ch.key)));
             for (col, b, a) in &ch.fields {
-                let (mut before, mut after) = (diff::printable(b), diff::printable(a));
-                // A real line break and a typed \n both print as \n. When that would
-                // make the two sides look the same, double the typed backslashes.
-                if before == after {
-                    before = diff::printable(&b.replace('\\', "\\\\"));
-                    after = diff::printable(&a.replace('\\', "\\\\"));
-                }
+                // The two sides must not look the same, as a real line break
+                // and a typed \n would, or two values apart only by a
+                // zero-width space.
+                let style = diff::style_for([b, a].into_iter().cloned());
+                let (before, after) = (diff::shown_name(b, style), diff::shown_name(a, style));
                 out!(
                     "    {}: {} → {}",
                     shown_col(col),

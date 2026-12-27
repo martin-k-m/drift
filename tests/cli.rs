@@ -617,6 +617,20 @@ fn composite_keys_that_would_print_alike_are_quoted() {
 }
 
 #[test]
+fn composite_keys_apart_only_by_end_spaces_are_quoted() {
+    let s = Scratch::new();
+    let a = s.write("a.csv", "id,k\n1,x\n");
+    let b = s.write("b.csv", "id,k\n1 ,x\n");
+    let done = Command::new(BIN)
+        .args([&a, &b, "--key", "id,k", "--no-color"])
+        .output()
+        .unwrap();
+    let out = String::from_utf8(done.stdout).unwrap();
+    assert!(out.contains("\u{2212} \"1\" \u{b7} \"x\"\n"), "{out}");
+    assert!(out.contains("+ \"1 \" \u{b7} \"x\"\n"), "{out}");
+}
+
+#[test]
 fn a_badly_quoted_field_exits_two_and_names_the_file_and_line() {
     // `"a"b` used to read as `ab`, so these two files "matched".
     let s = Scratch::new();
@@ -698,4 +712,219 @@ fn a_refused_quote_names_the_no_quoting_option() {
     }
     let (_, help, _) = run(&["--help"]);
     assert!(help.contains("--no-quoting"), "{help}");
+}
+
+#[test]
+fn a_header_name_with_spaces_around_it_can_be_keyed_and_ignored() {
+    let s = Scratch::new();
+    let a = s.write("a.csv", "id, updated_at\n1, 09:00\n");
+    let b = s.write("b.csv", "id, updated_at\n1, 17:00\n");
+    for name in ["updated_at", " updated_at"] {
+        let (code, out, err) = run(&[&a, &b, "--key", "id", "--ignore", name]);
+        assert_eq!(code, 0, "{name:?} {out}{err}");
+        assert!(err.is_empty(), "{err}");
+    }
+    let c = s.write("c.csv", " id,v\n1,a\n");
+    for name in ["id", " id"] {
+        let (code, out, err) = run(&[&c, &c, "--key", name]);
+        assert_eq!(code, 0, "{name:?} {out}{err}");
+    }
+}
+
+#[test]
+fn a_trimmed_column_name_is_used_only_when_it_is_not_a_guess() {
+    let s = Scratch::new();
+    // The exact name wins.
+    let a = s.write("a.csv", "id, v,v\n1,a,b\n");
+    let b = s.write("b.csv", "id, v,v\n1,A,B\n");
+    let (code, out, _) = run(&[&a, &b, "--key", "id", "--ignore", "v"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains(" v: a → A"), "{out}");
+    assert!(!out.contains("b → B"), "{out}");
+    // Two names trim to it and neither is exact, so neither is picked.
+    let a = s.write("a.csv", "id, v,v \n1,a,b\n");
+    let b = s.write("b.csv", "id, v,v \n1,A,B\n");
+    let (code, out, err) = run(&[&a, &b, "--key", "id", "--ignore", "v"]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert!(out.contains("a → A") && out.contains("b → B"), "{out}");
+    assert!(err.contains("--ignore \"v\""), "{err}");
+    let (code, _, err) = run(&[&a, &b, "--key", "v"]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("no column \"v\""), "{err}");
+}
+
+#[test]
+fn an_ignore_name_that_matches_no_column_is_warned_about() {
+    let s = Scratch::new();
+    let a = s.write("a.csv", "id,v\n1,a\n");
+    let b = s.write("b.csv", "id,v,new\n1,a,x\n");
+    let warning = "drift: warning: --ignore \"nosuch\" does not name one column in either file, so nothing is ignored for it\n";
+    for (after, want) in [(&a, 0), (&b, 1)] {
+        let (code, out, err) = run(&[&a, after, "--key", "id", "--ignore", "nosuch"]);
+        assert_eq!(code, want, "{out}{err}");
+        assert_eq!(err, warning);
+    }
+    // A column in one file only is still a match.
+    let (_, _, err) = run(&[&a, &b, "--key", "id", "--ignore", "new"]);
+    assert!(err.is_empty(), "{err}");
+    let (code, out, err) = run(&[&a, &a, "--key", "id", "--ignore", "nosuch", "--quiet"]);
+    assert_eq!(code, 0);
+    assert!(out.is_empty() && err.is_empty(), "{out}{err}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_stderr_that_cannot_be_written_is_not_a_crash() {
+    let s = Scratch::new();
+    let a = s.write("a.csv", "id,v\n1,a\n");
+    let b = s.write("b.csv", "id,v\n1,z\n");
+    let full = || {
+        Stdio::from(
+            fs::OpenOptions::new()
+                .write(true)
+                .open("/dev/full")
+                .unwrap(),
+        )
+    };
+    let exit = |args: &[&str], stdout: Stdio| {
+        Command::new(BIN)
+            .args(args)
+            .stdout(stdout)
+            .stderr(full())
+            .status()
+            .unwrap()
+            .code()
+    };
+    assert_eq!(exit(&[&a, &a, "--key", "id"], full()), Some(2));
+    for args in [
+        &[&a, "does-not-exist.csv", "--key", "id"][..],
+        &[&a, &a],
+        &[&a, &a, "--key", "nosuch"],
+    ] {
+        assert_eq!(exit(args, Stdio::null()), Some(2), "{args:?}");
+    }
+    // A warning that cannot be written leaves the answer as it was.
+    for (after, want) in [(&a, 0), (&b, 1)] {
+        let args = [&a, after, "--key", "id", "--ignore", "nosuch"];
+        assert_eq!(exit(&args, Stdio::null()), Some(want));
+    }
+}
+
+#[test]
+fn values_that_differ_only_by_invisible_characters_print_differently() {
+    let s = Scratch::new();
+    for (x, y, shown) in [
+        ("abc", "abc\u{200b}", "abc → abc\\u{200b}"),
+        ("a b", "a\u{a0}b", "a b → a\\u{a0}b"),
+        ("abc\u{a0}", "abc", "abc\\u{a0} → abc"),
+        ("\u{202e}abc", "abc", "\\u{202e}abc → abc"),
+        ("a\u{a0}b", "a\u{2009}b", "a\\u{a0}b → a\\u{2009}b"),
+        // The same escape typed out on one side of the real character.
+        (
+            "\\u{200b}\u{200b}",
+            "\u{200b}\\u{200b}",
+            "\\\\u{200b}\\u{200b} → \\u{200b}\\\\u{200b}",
+        ),
+        // These already look different, so they are printed as they are.
+        ("a\u{a0}b", "ab", "a\u{a0}b → ab"),
+        ("x\u{200b}", "y", "x\u{200b} → y"),
+    ] {
+        let a = s.write("a.csv", &format!("id,v\n1,{x}\n"));
+        let b = s.write("b.csv", &format!("id,v\n1,{y}\n"));
+        let (code, out, _) = run(&[&a, &b, "--key", "id"]);
+        assert_eq!(code, 1, "{out}");
+        assert!(out.contains(&format!("v: {shown}\n")), "{x:?} {y:?} {out}");
+    }
+}
+
+#[test]
+fn keys_and_columns_that_differ_only_by_invisible_characters_are_told_apart() {
+    let s = Scratch::new();
+    let a = s.write("a.csv", "id,name\nab,1\n");
+    let b = s.write("b.csv", "id,name\u{200b}\nab\u{200b},1\n");
+    let (code, out, _) = run(&[&a, &b, "--key", "id"]);
+    assert_eq!(code, 1, "{out}");
+    for line in [
+        "\u{2212} column name\n",
+        "+ column name\\u{200b}\n",
+        "\u{2212} ab\n",
+        "+ ab\\u{200b}\n",
+    ] {
+        assert!(out.contains(line), "{line:?} {out}");
+    }
+    // JSON holds the strings as they are.
+    let (_, json, _) = run(&[&a, &b, "--key", "id", "--json"]);
+    assert!(json.contains("\"ab\u{200b}\""), "{json}");
+    // And the error that lists the columns there are.
+    let c = s.write("c.csv", "id\u{200b},v\n1,x\n");
+    let (code, _, err) = run(&[&c, &c, "--key", "id"]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("it has id\\u{200b}, v"), "{err}");
+}
+
+#[test]
+fn a_space_at_either_end_is_spelled_out_when_two_would_look_alike() {
+    let s = Scratch::new();
+    let cases = [
+        // A value, a key and a column name.
+        ("id,v\n1,paid\n", "id,v\n1,paid \n", "v: paid → paid\\u{20}"),
+        ("id,v\n1,x\n", "id,v\n1 ,x\n", "+ 1\\u{20}"),
+        ("id,v\n1,x\n", "id, v\n1,x\n", "+ column \\u{20}v"),
+    ];
+    for (before, after, want) in cases {
+        let a = s.write("a.csv", before);
+        let b = s.write("b.csv", after);
+        let (code, out, _) = run(&[&a, &b, "--key", "id", "--no-color"]);
+        assert_eq!(code, 1, "{out}");
+        assert!(out.contains(want), "{want:?} not in {out}");
+    }
+
+    // A real line break and a typed \n also look alike. That is no reason to
+    // spell out the spaces around an unrelated key.
+    let a = s.write("a.csv", "id,v\n x ,1\n\"a\nb\",1\na\\nb,1\n");
+    let b = s.write("b.csv", "id,v\n x ,2\n\"a\nb\",2\na\\nb,2\n");
+    let (_, out, _) = run(&[&a, &b, "--key", "id", "--no-color"]);
+    assert!(out.contains("\n   x \n"), "{out}");
+}
+
+#[test]
+fn output_that_is_not_a_terminal_has_no_colour_codes() {
+    let s = Scratch::new();
+    let a = s.write("a.csv", "id,v\n1,a\n");
+    let b = s.write("b.csv", "id,v\n1,z\n");
+    // Without `run`, which sets NO_COLOR.
+    let out = Command::new(BIN)
+        .args([&a, &b, "--key", "id"])
+        .env_remove("NO_COLOR")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let out = String::from_utf8(out.stdout).unwrap();
+    assert!(!out.contains('\x1b'), "{out:?}");
+}
+
+#[test]
+fn a_file_that_is_not_utf8_says_where() {
+    let s = Scratch::new();
+    let good = s.write("good.csv", "id,v\n1,a\n");
+    let bad = s.write("bad.csv", "");
+    // Latin-1, then the same with old Mac line breaks, then UTF-16.
+    let cases: [(&[u8], &str); 3] = [
+        (b"id,v\r\n1,a\r\n2,Jos\xe9\r\n", "line 3: not valid UTF-8"),
+        (b"id,v\r1,a\r2,Jos\xe9\r", "line 3: not valid UTF-8"),
+        (b"\xff\xfei\x00d\x00\n\x00", "UTF-16"),
+    ];
+    for (bytes, want) in cases {
+        fs::write(&bad, bytes).unwrap();
+        let (code, _, err) = run(&[&good, &bad, "--key", "id"]);
+        assert_eq!(code, 2, "{err}");
+        assert!(err.contains("bad.csv") && err.contains(want), "{err}");
+    }
+}
+
+#[test]
+fn help_does_not_promise_that_exit_zero_means_identical() {
+    let (code, out, _) = run(&["--help"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("0  no differences found"), "{out}");
 }
