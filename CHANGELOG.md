@@ -20,6 +20,8 @@ Some inputs that 0.2.0 accepted are now refused, and some exit codes change.
 - Text output and error messages now spell out control characters in column
   names, keys, values and file names, such as `\n`, `\t` and `\u{1b}`. A cell
   with a line break now prints on one line. Exit codes do not change.
+- Colour is now written only to a terminal. Output to a pipe or a file is
+  plain.
 - `--json` writes DEL and the characters U+0080 to U+009F as `\u` escapes. It
   decodes to the same strings.
 - `--epsilon` now compares decimals digit by digit, with no rounding. Some exit
@@ -78,6 +80,12 @@ Some inputs that 0.2.0 accepted are now refused, and some exit codes change.
 - Text output could print two sides, keys or column names that looked the same
   when they differed only by invisible characters, such as a zero-width or
   non-breaking space. Those are now spelled out, as in `\u{200b}`.
+- The same for an ordinary space at either end: `paid` and `paid ` printed as
+  `paid → paid`. It now prints `paid\u{20}`.
+- A file that is not UTF-8 gave `stream did not contain valid UTF-8`. The error
+  now names the first bad line, or says the file is UTF-16.
+- `--help` said exit 0 means `identical`. It means no differences found, which
+  repeated keys, `--ignore` and `--epsilon` can give for files that differ.
 
 ## 0.2.0 - 2026-08-16
 
