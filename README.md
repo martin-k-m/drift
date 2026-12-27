@@ -5,6 +5,57 @@
 [![CI](https://github.com/martin-k-m/drift/actions/workflows/ci.yml/badge.svg)](https://github.com/martin-k-m/drift/actions/workflows/ci.yml)
 [![crates.io](https://img.shields.io/crates/v/drift-tabular.svg)](https://crates.io/crates/drift-tabular)
 
+## Quick start
+
+You need Rust 1.74 or newer.
+
+```bash
+cargo install drift-tabular     # installs the `drift` command
+drift --version
+```
+
+The crate is named `drift-tabular` because `drift` was taken. This page describes 0.3.0. If `drift --version` prints something older, build the current source instead with `cargo install --git https://github.com/martin-k-m/drift`.
+
+Say you have `before.csv`:
+
+```
+id,status,total
+1001,shipped,10.00
+1002,pending,5.00
+1041,pending,7.50
+```
+
+and `after.csv`, in a different order:
+
+```
+id,status,total
+1041,shipped,7.50
+1001,shipped,10.00
+1090,pending,3.00
+```
+
+Name the column that identifies a row with `--key`:
+
+```bash
+drift before.csv after.csv --key id
+```
+
+```
+changed · 1
+  1041
+    status: pending → shipped
+
+removed · 1
+  − 1002
+
+added · 1
+  + 1090
+
+1 unchanged · 1 changed · 1 added · 1 removed
+```
+
+Row `1001` only moved, so it is not listed. The exit code is `0` for no differences, `1` for differences and `2` if drift could not run.
+
 **Tested by** unit tests, tests that run the built program, and a comparison with a second, simpler diff on 300 small random table pairs. [Details](#how-it-was-tested).
 
 **Limits:** both files are held in memory. A repeated key can hide a changed row without changing the exit code. [All limits](#limits).
@@ -42,14 +93,6 @@ From clone to the last test took about 10 seconds on 25 December 2026 (Intel Cor
 
 *Output from 0.3.0. The second file is re-sorted and has a new timestamp on every row.*
 
-## Install
-
-```bash
-cargo install drift-tabular     # installs the `drift` command
-```
-
-The crate is named `drift-tabular` because `drift` was taken.
-
 ## Options
 
 | Option | What it does |
@@ -62,7 +105,7 @@ The crate is named `drift-tabular` because `drift` was taken.
 | `--summary` | Print only the counts |
 | `--json` | Write the report as JSON |
 | `--quiet` | Print nothing. Use the exit code. `--json` still prints |
-| `--no-color` | Plain output. Setting `NO_COLOR` does the same |
+| `--no-color` | No colour. Setting `NO_COLOR` does the same. Output that is not a terminal, such as a pipe or a file, never has colour |
 
 Exit codes: `0` no differences found, `1` differences found, `2` could not run.
 
@@ -133,6 +176,7 @@ flowchart LR
 - **Reordered columns are flagged** and count as a difference, though no row counts as changed.
 - **Ignored columns' values are never compared.** Adding, removing or moving an ignored column is still a schema change. Naming a column as both a key and ignored is an error.
 - **`--epsilon` only applies where both values are numbers.** Spaces around a number are ignored. Text is compared exactly.
+- **Spaces at either end are spelled out** when they are all that tells two names or values apart, as in `status: paid → paid\u{20}`.
 - **Output is sorted,** so two runs over the same input are identical and the result can be saved as a fixture.
 - **Long lists in the text output are cut at 20 entries,** and it still says how many there are. JSON is not cut.
 - **The CSV reader is written by hand,** about 110 lines of code, not counting comments and tests. It handles quoted fields, doubled quotes, commas and newlines inside quotes, `\r\n` and `\n`, short and long rows (values past the header are compared too), columns that share a name, a leading byte order mark and a missing final newline.
@@ -152,11 +196,11 @@ The hard part is deciding what counts as the same row. The key rules above are t
 | What | Result |
 |---|---|
 | Unit tests: diff logic, CSV reader, JSON writer | 78 pass |
-| Tests that run the built binary and check output and exit codes | 50 pass (two run on Linux only) |
+| Tests that run the built binary and check output and exit codes | 54 pass (two run on Linux only) |
 | Comparison with a second diff, on 300 random pairs of tables from a fixed seed | Counts match on every pair |
 | Platforms | CI runs the tests on Linux, Windows and macOS, and again on Rust 1.74, the minimum version |
 
-The counts are from `cargo test --all` on Linux, 25 December 2026. CI also runs `cargo fmt --check` and `clippy` with warnings as errors.
+The counts are from `cargo test --all` on Linux, 26 December 2026. CI also runs `cargo fmt --check` and `clippy` with warnings as errors.
 
 The second diff (`tests/oracle.rs`) shares no code with drift. It is narrow: at most 8 rows per table, unique keys, no quoted fields, and it compares counts, not which rows or values. Real bugs that it could not see were fixed after it was written. See [CHANGELOG.md](CHANGELOG.md).
 
@@ -188,10 +232,11 @@ python3 scripts/scaling.py --old ../before/target/release/drift --new target/rel
 
 ## Limits
 
-- Both files are read fully into memory and must be valid UTF-8. It is not a streaming diff for very large files.
+- Both files are read fully into memory. It is not a streaming diff for very large files.
+- Files must be UTF-8. For one that is not, the error names the first bad line, or says the file is UTF-16.
 - A repeated key is compared against its last occurrence, so the result depends on row order. drift warns about every repeated key, but it does not resolve them.
 - A repeated key alone does not change the exit code. With `--quiet` there is no warning, so a dropped duplicate row can exit `0`.
-- Colour codes are written even when the output is piped or redirected. Use `--no-color` or `NO_COLOR`.
+- Text output can print the same thing on both sides when two values differ only in how Unicode builds a letter, such as two forms of `é`. `--json` keeps the exact characters.
 - The CSV reader does not handle comments or detect encodings.
 - It compares rows and fields of delimited text. It does not read nested data or other file formats.
 - `--key` and `--ignore` split on commas, so a column with a comma in its name cannot be named.

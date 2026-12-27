@@ -63,9 +63,10 @@ pub fn quoted_key(k: &[String], style: Style) -> String {
         .iter()
         .map(|p| {
             let escaped = p.replace('\\', "\\\\").replace('"', "\\\"");
-            // The backslashes are doubled already.
+            // The backslashes are doubled already, and spaces show in quotes.
             let style = Style {
                 double: false,
+                ends: false,
                 ..style
             };
             format!("\"{}\"", shown_name(&escaped, style))
@@ -247,6 +248,8 @@ pub struct Style {
     double: bool,
     /// Spell out invisible characters.
     reveal: bool,
+    /// Spell out spaces at either end.
+    ends: bool,
 }
 
 /// Characters that take no room on the screen.
@@ -298,12 +301,17 @@ pub fn shown_name(s: &str, style: Style) -> String {
     } else {
         printable(s)
     };
-    if !style.reveal {
+    if !style.reveal && !style.ends {
         return text;
     }
+    // An ordinary space shows between other characters, not at either end.
+    let leading = text.len() - text.trim_start_matches(' ').len();
+    let trailing = text.trim_end_matches(' ').len();
     let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        if no_width(c) || odd_space(c) {
+    for (i, c) in text.char_indices() {
+        let end_space = style.ends && c == ' ' && (i < leading || i >= trailing);
+        let invisible = style.reveal && (no_width(c) || odd_space(c));
+        if invisible || end_space {
             out.extend(c.escape_unicode());
         } else {
             out.push(c);
@@ -313,18 +321,25 @@ pub fn shown_name(s: &str, style: Style) -> String {
 }
 
 /// The style for a list: invisible characters are spelled out when two different
-/// names would look the same, as "a" and "a" with a zero-width space do. Typed
+/// names would look the same, as "a" and "a" with a zero-width space do, and
+/// spaces at either end when only those tell two apart, as in "a" and "a ". Typed
 /// backslashes are doubled when two would still print the same, as a real line
 /// break and a typed \n do.
 pub fn style_for(names: impl Iterator<Item = String>) -> Style {
     let names: Vec<String> = names.collect();
     let reveal = collide(&names, |n| seen(&printable(n)));
+    let ends = collide(&names, |n| n.trim_matches(' ').to_string());
     let plain = Style {
         double: false,
         reveal,
+        ends,
     };
     let double = collide(&names, |n| shown_name(n, plain));
-    Style { double, reveal }
+    Style {
+        double,
+        reveal,
+        ends,
+    }
 }
 
 /// Whether two different names come out as the same text.

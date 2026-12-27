@@ -617,6 +617,20 @@ fn composite_keys_that_would_print_alike_are_quoted() {
 }
 
 #[test]
+fn composite_keys_apart_only_by_end_spaces_are_quoted() {
+    let s = Scratch::new();
+    let a = s.write("a.csv", "id,k\n1,x\n");
+    let b = s.write("b.csv", "id,k\n1 ,x\n");
+    let done = Command::new(BIN)
+        .args([&a, &b, "--key", "id,k", "--no-color"])
+        .output()
+        .unwrap();
+    let out = String::from_utf8(done.stdout).unwrap();
+    assert!(out.contains("\u{2212} \"1\" \u{b7} \"x\"\n"), "{out}");
+    assert!(out.contains("+ \"1 \" \u{b7} \"x\"\n"), "{out}");
+}
+
+#[test]
 fn a_badly_quoted_field_exits_two_and_names_the_file_and_line() {
     // `"a"b` used to read as `ab`, so these two files "matched".
     let s = Scratch::new();
@@ -846,4 +860,71 @@ fn keys_and_columns_that_differ_only_by_invisible_characters_are_told_apart() {
     let (code, _, err) = run(&[&c, &c, "--key", "id"]);
     assert_eq!(code, 2, "{err}");
     assert!(err.contains("it has id\\u{200b}, v"), "{err}");
+}
+
+#[test]
+fn a_space_at_either_end_is_spelled_out_when_two_would_look_alike() {
+    let s = Scratch::new();
+    let cases = [
+        // A value, a key and a column name.
+        ("id,v\n1,paid\n", "id,v\n1,paid \n", "v: paid → paid\\u{20}"),
+        ("id,v\n1,x\n", "id,v\n1 ,x\n", "+ 1\\u{20}"),
+        ("id,v\n1,x\n", "id, v\n1,x\n", "+ column \\u{20}v"),
+    ];
+    for (before, after, want) in cases {
+        let a = s.write("a.csv", before);
+        let b = s.write("b.csv", after);
+        let (code, out, _) = run(&[&a, &b, "--key", "id", "--no-color"]);
+        assert_eq!(code, 1, "{out}");
+        assert!(out.contains(want), "{want:?} not in {out}");
+    }
+
+    // A real line break and a typed \n also look alike. That is no reason to
+    // spell out the spaces around an unrelated key.
+    let a = s.write("a.csv", "id,v\n x ,1\n\"a\nb\",1\na\\nb,1\n");
+    let b = s.write("b.csv", "id,v\n x ,2\n\"a\nb\",2\na\\nb,2\n");
+    let (_, out, _) = run(&[&a, &b, "--key", "id", "--no-color"]);
+    assert!(out.contains("\n   x \n"), "{out}");
+}
+
+#[test]
+fn output_that_is_not_a_terminal_has_no_colour_codes() {
+    let s = Scratch::new();
+    let a = s.write("a.csv", "id,v\n1,a\n");
+    let b = s.write("b.csv", "id,v\n1,z\n");
+    // Without `run`, which sets NO_COLOR.
+    let out = Command::new(BIN)
+        .args([&a, &b, "--key", "id"])
+        .env_remove("NO_COLOR")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let out = String::from_utf8(out.stdout).unwrap();
+    assert!(!out.contains('\x1b'), "{out:?}");
+}
+
+#[test]
+fn a_file_that_is_not_utf8_says_where() {
+    let s = Scratch::new();
+    let good = s.write("good.csv", "id,v\n1,a\n");
+    let bad = s.write("bad.csv", "");
+    // Latin-1, then the same with old Mac line breaks, then UTF-16.
+    let cases: [(&[u8], &str); 3] = [
+        (b"id,v\r\n1,a\r\n2,Jos\xe9\r\n", "line 3: not valid UTF-8"),
+        (b"id,v\r1,a\r2,Jos\xe9\r", "line 3: not valid UTF-8"),
+        (b"\xff\xfei\x00d\x00\n\x00", "UTF-16"),
+    ];
+    for (bytes, want) in cases {
+        fs::write(&bad, bytes).unwrap();
+        let (code, _, err) = run(&[&good, &bad, "--key", "id"]);
+        assert_eq!(code, 2, "{err}");
+        assert!(err.contains("bad.csv") && err.contains(want), "{err}");
+    }
+}
+
+#[test]
+fn help_does_not_promise_that_exit_zero_means_identical() {
+    let (code, out, _) = run(&["--help"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("0  no differences found"), "{out}");
 }
